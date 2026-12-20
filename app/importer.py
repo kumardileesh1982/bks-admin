@@ -1,0 +1,96 @@
+"""Import members from the Odoo export. Anything doubtful goes to a review list, never guessed."""
+from __future__ import annotations
+
+import re
+from datetime import date, datetime
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import models as m
+from .services import add_subscription, audit
+
+
+def normalize_phone(raw) -> tuple[list[str], bool]:
+    """Return clean numbers and whether any number looked odd."""
+    if raw is None or str(raw).strip() in ("", "nan", "None"):
+        return [], False
+    out, odd = [], False
+    for part in re.split(r"[,/;]|\s{2,}", str(raw)):
+        d = re.sub(r"\D", "", part)
+        if not d:
+            continue
+        if len(d) == 8:
+            out.append("+973" + d)
+        elif d.startswith("973") and len(d) == 11:
+            out.append("+" + d)
+        elif d.startswith("91") and len(d) == 12:
+            out.append("+" + d)
+        else:
+            out.append(d)
+            odd = True
+    return out, odd
+
+
+def parse_date(v) -> date | None:
+    if v is None or str(v).strip() in ("", "nan", "NaT", "None"):
+        return None
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(str(v).strip(), fmt).date()
+        except ValueError:
+            pass
+    return None
+
+
+def _txt(v):
+    if v is None or str(v).strip() in ("", "nan", "None", "NaT"):
+        return None
+    s = str(v).strip()
+    return s[:-2] if re.fullmatch(r"\d+\.0", s) else s
+
+
+def import_members(s: Session, rows, who: str = "import") -> dict:
+    report = {"created": 0, "skipped_existing": 0, "review": []}
+    for i, r in enumerate(rows, start=2):
+        number = _txt(r.get("Member Number"))
+        if not number:
+            report["review"].append({"row": i, "issue": "no member number"})
+            continue
+        if s.scalar(select(m.Member).where(m.Member.member_number == number)):
+            report["skipped_existing"] += 1
+            continue
+        issues = []
+        mobiles, odd1 = normalize_phone(r.get("Mobile"))
+        phones, odd2 = normalize_phone(r.get("Phone"))
+        joined = parse_date(r.get("Date Joined"))
+        upto = parse_date(r.get("Last Membership Date"))
+        if not mobiles:
+            issues.append("no mobile number")
+        if odd1 or odd2:
+            issues.append("phone number in an unexpected format")
+        if joined is None:
+            issues.append("no date joined")
+        if upto is None:
+            issues.append("no last membership date")
+        prop = " ".join(x for x in (_txt(r.get("Name.1")), f"({_txt(r.get('Proposed By'))})" if _txt(r.get("Proposed By")) else None) if x)
+        sec = " ".join(x for x in (_txt(r.get("Name.2")), f"({_txt(r.get('Seconded By'))})" if _txt(r.get("Seconded By")) else None) if x)
+        mem = m.Member(member_number=number, old_member_number=_txt(r.get("Old Member Number")), title=_txt(r.get("Member Title")),
+                       name=_txt(r.get("Name")) or "(no name)", cpr=_txt(r.get("CPR No.")),
+                       mobile=mobiles[0] if mobiles else None, phone=phones[0] if phones else None,
+                       email=_txt(r.get("Email")), address_bahrain=_txt(r.get("Flat")), address_india=_txt(r.get("India Address")),
+                       profession=_txt(r.get("Field of Employment")), company_name=_txt(r.get("Company Name")),
+                       proposed_by=prop or None, seconded_by=sec or None, date_joined=joined)
+        s.add(mem)
+        s.flush()
+        if upto:
+            add_subscription(s, mem, "membership", upto, who)
+        audit(s, who, "member", mem.id, "import", after={"member_number": number})
+        report["created"] += 1
+        if issues:
+            report["review"].append({"row": i, "member_number": number, "issue": "; ".join(issues)})
+    return report

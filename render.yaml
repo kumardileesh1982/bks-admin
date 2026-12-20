@@ -1,0 +1,20 @@
+# Render Blueprint. Check the current plan names and regions in the Render dashboard before use.
+services:
+  - type: web
+    name: bks-members-api
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: bks-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+databases:
+  - name: bks-db
+    databaseName: bks
+    plan: basic-256mb
+    region: frankfurt

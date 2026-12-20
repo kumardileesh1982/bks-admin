@@ -1,0 +1,173 @@
+"""Database tables. Money is Numeric(12, 3) in BD. Nothing is ever deleted."""
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from decimal import Decimal
+
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+Money = Numeric(12, 3)
+
+
+class Member(Base):
+    __tablename__ = "members"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_number: Mapped[str] = mapped_column(String(20), unique=True)
+    old_member_number: Mapped[str | None] = mapped_column(String(20), index=True)
+    title: Mapped[str | None] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(200))
+    cpr: Mapped[str | None] = mapped_column(String(20))
+    date_of_birth: Mapped[date | None] = mapped_column(Date)
+    blood_group: Mapped[str | None] = mapped_column(String(5))
+    education: Mapped[str | None] = mapped_column(String(50))
+    mobile: Mapped[str | None] = mapped_column(String(30))
+    whatsapp: Mapped[str | None] = mapped_column(String(30))
+    phone: Mapped[str | None] = mapped_column(String(30))
+    email: Mapped[str | None] = mapped_column(String(200))
+    address_bahrain: Mapped[str | None] = mapped_column(String(300))
+    address_india: Mapped[str | None] = mapped_column(String(300))
+    kerala_district: Mapped[str | None] = mapped_column(String(50))
+    profession: Mapped[str | None] = mapped_column(String(100))
+    designation: Mapped[str | None] = mapped_column(String(100))
+    company_name: Mapped[str | None] = mapped_column(String(200))
+    proposed_by: Mapped[str | None] = mapped_column(String(200))
+    seconded_by: Mapped[str | None] = mapped_column(String(200))
+    date_joined: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(10), default="active")  # active, on_hold, left
+    access_manual_until: Mapped[date | None] = mapped_column(Date)
+    subscriptions: Mapped[list["MemberSubscription"]] = relationship(back_populates="member")
+
+
+class MemberStatusEvent(Base):
+    __tablename__ = "member_status_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
+    status: Mapped[str] = mapped_column(String(10))
+    from_date: Mapped[date] = mapped_column(Date)
+    until_date: Mapped[date | None] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(String(300))
+    created_by: Mapped[str] = mapped_column(String(100))
+
+
+class SubscriptionType(Base):
+    __tablename__ = "subscription_types"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(30), unique=True)
+    name: Mapped[str] = mapped_column(String(100))
+    requires_membership: Mapped[bool] = mapped_column(Boolean, default=False)
+    charges: Mapped[list["ChargeType"]] = relationship(back_populates="type", order_by="ChargeType.sort")
+
+
+class ChargeType(Base):
+    __tablename__ = "charge_types"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    type_id: Mapped[int] = mapped_column(ForeignKey("subscription_types.id"))
+    name: Mapped[str] = mapped_column(String(100))
+    tally_ledger: Mapped[str | None] = mapped_column(String(200))
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+    type: Mapped[SubscriptionType] = relationship(back_populates="charges")
+    rates: Mapped[list["ChargeRate"]] = relationship(order_by="ChargeRate.valid_from")
+
+
+class ChargeRate(Base):
+    """Monthly rate before VAT, valid from a date. Old periods keep the rate they were made with."""
+    __tablename__ = "charge_rates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    charge_id: Mapped[int] = mapped_column(ForeignKey("charge_types.id"))
+    monthly_rate: Mapped[Decimal] = mapped_column(Money)
+    valid_from: Mapped[date] = mapped_column(Date)
+
+
+class MemberSubscription(Base):
+    __tablename__ = "member_subscriptions"
+    __table_args__ = (UniqueConstraint("member_id", "type_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
+    type_id: Mapped[int] = mapped_column(ForeignKey("subscription_types.id"))
+    anchor_day: Mapped[int] = mapped_column(Integer)
+    next_start: Mapped[date] = mapped_column(Date)  # start of the next period to be created
+    member: Mapped[Member] = relationship(back_populates="subscriptions")
+    type: Mapped[SubscriptionType] = relationship()
+    periods: Mapped[list["Period"]] = relationship(back_populates="subscription", order_by="Period.start_date")
+
+
+class Period(Base):
+    __tablename__ = "periods"
+    __table_args__ = (UniqueConstraint("subscription_id", "start_date"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subscription_id: Mapped[int] = mapped_column(ForeignKey("member_subscriptions.id"))
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)  # also the due date
+    vat: Mapped[Decimal] = mapped_column(Money)
+    waived: Mapped[bool] = mapped_column(Boolean, default=False)
+    subscription: Mapped[MemberSubscription] = relationship(back_populates="periods")
+    lines: Mapped[list["PeriodLine"]] = relationship(cascade="all")
+    allocations: Mapped[list["Allocation"]] = relationship()
+
+
+class PeriodLine(Base):
+    __tablename__ = "period_lines"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    period_id: Mapped[int] = mapped_column(ForeignKey("periods.id"))
+    charge_name: Mapped[str] = mapped_column(String(100))
+    amount: Mapped[Decimal] = mapped_column(Money)
+
+
+class Payment(Base):
+    """A saved payment is never edited or deleted. A mistake is a reversal row."""
+    __tablename__ = "payments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int | None] = mapped_column(ForeignKey("members.id"))
+    payer_name: Mapped[str | None] = mapped_column(String(200))
+    amount: Mapped[Decimal] = mapped_column(Money)
+    method: Mapped[str] = mapped_column(String(20))  # cash, card, benefitpay, bank
+    paid_on: Mapped[date] = mapped_column(Date)
+    receipt_no: Mapped[str] = mapped_column(String(30), unique=True)
+    reverses_id: Mapped[int | None] = mapped_column(ForeignKey("payments.id"))
+    reason: Mapped[str | None] = mapped_column(String(300))
+    created_by: Mapped[str] = mapped_column(String(100))
+    allocations: Mapped[list["Allocation"]] = relationship()
+
+
+class Allocation(Base):
+    __tablename__ = "allocations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    payment_id: Mapped[int] = mapped_column(ForeignKey("payments.id"))
+    period_id: Mapped[int] = mapped_column(ForeignKey("periods.id"))
+    amount: Mapped[Decimal] = mapped_column(Money)  # negative on a reversal
+
+
+class Waiver(Base):
+    __tablename__ = "waivers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
+    reason: Mapped[str] = mapped_column(String(300))
+    committee_ref: Mapped[str] = mapped_column(String(200))
+    requested_by: Mapped[str] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending, approved
+    large: Mapped[bool] = mapped_column(Boolean, default=False)
+    period_ids: Mapped[list] = mapped_column(JSON)
+    approvals: Mapped[list["WaiverApproval"]] = relationship()
+
+
+class WaiverApproval(Base):
+    __tablename__ = "waiver_approvals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    waiver_id: Mapped[int] = mapped_column(ForeignKey("waivers.id"))
+    approver: Mapped[str] = mapped_column(String(100))
+    role: Mapped[str] = mapped_column(String(30))
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    who: Mapped[str] = mapped_column(String(100))
+    entity: Mapped[str] = mapped_column(String(50))
+    entity_id: Mapped[str] = mapped_column(String(50))
+    action: Mapped[str] = mapped_column(String(50))
+    before: Mapped[dict | None] = mapped_column(JSON)
+    after: Mapped[dict | None] = mapped_column(JSON)
