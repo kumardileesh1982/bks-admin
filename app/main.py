@@ -2,16 +2,29 @@ import os
 from contextlib import asynccontextmanager
 from datetime import date
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import text
+from sqlalchemy import select, text
 
+from . import models as m
+from .auth import require, router as auth_router
 from .billing import SUBSCRIPTION_CHARGES, build_periods, invoice_totals
-from .db import Base, make_engine, make_session_factory
-from .services import seed_defaults
+from .deps import SessionLocal, engine
+from .migrate import run_migrations
+from .security import hash_password
+from .services import audit, seed_defaults
 
-engine = make_engine()
-SessionLocal = make_session_factory(engine)
+
+def bootstrap_admin(s):
+    """First start only: create the admin from INITIAL_ADMIN_PASSWORD. The admin must change it at first login."""
+    password = os.getenv("INITIAL_ADMIN_PASSWORD")
+    if password and s.scalar(select(m.User)) is None:
+        name = os.getenv("INITIAL_ADMIN_USERNAME", "admin").strip().lower()
+        u = m.User(username=name, full_name="Administrator", role="admin", password_hash=hash_password(password),
+                   must_change_password=True)
+        s.add(u)
+        s.flush()
+        audit(s, "system", "user", u.id, "bootstrap_admin")
 
 
 @asynccontextmanager
@@ -19,20 +32,23 @@ async def lifespan(app: FastAPI):
     # In production the app must use PostgreSQL. A local file would be wiped on every deploy.
     if os.getenv("ENVIRONMENT") == "production" and engine.dialect.name == "sqlite":
         raise RuntimeError("DATABASE_URL is not set: refusing to start with a local SQLite file")
-    # Creates any missing tables and the default subscription types and rates.
-    Base.metadata.create_all(engine)
+    run_migrations()  # creates or updates tables safely
     with SessionLocal() as s:
         seed_defaults(s)
+        bootstrap_admin(s)
         s.commit()
     yield
 
 
-app = FastAPI(title="BKS Members API", lifespan=lifespan)
+production = os.getenv("ENVIRONMENT") == "production"
+app = FastAPI(title="BKS Members API", lifespan=lifespan,
+              docs_url=None if production else "/docs", redoc_url=None, openapi_url=None if production else "/openapi.json")
+app.include_router(auth_router)
 
 
 @app.get("/")
 def home():
-    return {"service": "BKS Members API", "status": "running", "health": "/health", "docs": "/docs"}
+    return {"service": "BKS Members API", "status": "running"}
 
 
 @app.get("/health")
@@ -53,7 +69,7 @@ class PreviewIn(BaseModel):
     anchor_day: int | None = Field(default=None, ge=1, le=31)
 
 
-@app.post("/billing/preview")
+@app.post("/billing/preview", dependencies=[Depends(require("members.view"))])
 def preview(body: PreviewIn):
     charges = []
     for name in body.subscriptions:
