@@ -11,6 +11,10 @@ services:
         fromDatabase:
           name: bks-db
           property: connectionString
+      - key: ENVIRONMENT
+        value: production
+      - key: TZ
+        value: Asia/Bahrain
       - key: SECRET_KEY
         generateValue: true
 databases:

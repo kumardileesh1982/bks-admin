@@ -1,8 +1,10 @@
+import os
 from contextlib import asynccontextmanager
 from datetime import date
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 
 from .billing import SUBSCRIPTION_CHARGES, build_periods, invoice_totals
 from .db import Base, make_engine, make_session_factory
@@ -14,6 +16,9 @@ SessionLocal = make_session_factory(engine)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # In production the app must use PostgreSQL. A local file would be wiped on every deploy.
+    if os.getenv("ENVIRONMENT") == "production" and engine.dialect.name == "sqlite":
+        raise RuntimeError("DATABASE_URL is not set: refusing to start with a local SQLite file")
     # Creates any missing tables and the default subscription types and rates.
     Base.metadata.create_all(engine)
     with SessionLocal() as s:
@@ -32,7 +37,13 @@ def home():
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    try:
+        with engine.connect() as c:
+            c.execute(text("select 1"))
+        ok = True
+    except Exception:
+        ok = False
+    return {"status": "ok" if ok else "database problem", "database": engine.dialect.name}
 
 
 class PreviewIn(BaseModel):
