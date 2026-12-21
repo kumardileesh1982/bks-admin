@@ -25,6 +25,11 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="BKS Members API", lifespan=lifespan)
 
 
+@app.get("/")
+def home():
+    return {"service": "BKS Members API", "status": "running", "health": "/health", "docs": "/docs"}
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
