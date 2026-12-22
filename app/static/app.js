@@ -36,6 +36,7 @@ function shell(inner, active = 'members') {
   root.innerHTML = `<header class="bar"><b>BKS Administration</b>
     <nav><a href="#/" class="${active === 'members' ? 'on' : ''}">Members</a>
       ${can('members.edit') ? '<a href="#/new">Add member</a>' : ''}
+      ${can('payments.receive') ? '<a href="#/collection">Collection</a>' : ''}
       ${can('users.manage') ? `<a href="#/import" class="${active === 'import' ? 'on' : ''}">Import</a>` : ''}</nav>
     <span>${esc(me.full_name)} · ${esc(me.role.replace('_', ' '))}</span>
     <button id="out">Log out</button></header><main>${inner}</main>`;
@@ -174,7 +175,7 @@ async function payView(number) {
         <div class="row"><span class="mu">Amount</span><b>${bd(r.amount)}</b></div>
         <div class="row"><span class="mu">Method</span><span>${esc(r.method)}</span></div>
         ${Object.entries(r.paid_up_to).map(([k, v]) => `<div class="row"><span class="mu">${esc(SUBNAME[k] || k)} paid up to</span><span>${date(v)}</span></div>`).join('')}
-        <p><a class="btn p" href="#/member/${encodeURIComponent(number)}">Back to member</a></p></div>`);
+        <p><button class="btn p" onclick="openReceipt('${esc(r.receipt_no)}')">View / print receipt</button> <a class="btn" href="#/member/${encodeURIComponent(number)}">Back to member</a></p></div>`);
     } catch (e) {
       go.disabled = false;
       showError(err, e);
@@ -216,6 +217,7 @@ async function route() {
   if (me.must_change_password) { passwordView(); return; }
   const [, page, arg] = hash.split('/');
   if (page === 'member' && arg) return memberView(decodeURIComponent(arg)).then(() => fullMember(decodeURIComponent(arg)));
+  if (page === 'collection' && can('payments.receive')) return collectionView(arg);
   if (page === 'details' && arg) return detailsView(decodeURIComponent(arg));
   if (page === 'new' && can('members.edit')) return detailsView(null);
   if (page === 'pay' && arg) return payView(decodeURIComponent(arg));
@@ -350,6 +352,29 @@ async function dataTools() {
   };
   el('cb').onclick = () => act('/admin/clear-test-data', 'ct', r => `${r.removed} members removed.`);
   el('gb').onclick = () => act('/admin/go-live', 'gt', () => 'The system is now live.');
+}
+
+window.openReceipt = async no => { location.href = (await api(`/receipts/${encodeURIComponent(no)}/link`)).url; };
+
+async function collectionView(day) {
+  const r = await api('/collection' + (day ? '?day=' + day : ''));
+  const rows = o => Object.entries(o).map(([k, v]) => `<div class="row"><span class="mu">${esc(k)}</span><b>BD ${v}</b></div>`).join('');
+  shell(`<div><h1>Daily collection</h1><input type="date" id="cd" value="${r.day}" aria-label="Day"></div>
+    <section class="card" style="margin-top:12px"><h2>Total BD ${r.total}</h2>${rows(r.methods)}<h2>By staff</h2>${rows(r.staff)}</section>
+    <section class="card" style="margin-top:12px"><h2>Receipts (${r.rows.length})</h2><div id="ce"></div>
+    ${r.rows.map(x => `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:6px 0"><span style="flex:1">${esc(x.receipt_no)} · ${esc(x.name)} · ${esc(x.method)} · BD ${x.amount}</span>
+      <button class="btn view" data-no="${esc(x.receipt_no)}">View</button>${can('payments.reverse') && !x.receipt_no.endsWith('-R') ? `<button class="btn rv" data-no="${esc(x.receipt_no)}">Reverse</button>` : ''}</div>`).join('')}</section>`);
+  document.getElementById('cd').onchange = e => go('#/collection/' + e.target.value);
+  document.querySelectorAll('.view').forEach(b => { b.onclick = () => openReceipt(b.dataset.no); });
+  document.querySelectorAll('.rv').forEach(b => { b.onclick = () => {
+    b.parentElement.insertAdjacentHTML('beforeend', '<input placeholder="Reason" aria-label="Reason"><button class="btn p">Confirm reverse</button>');
+    b.hidden = true;
+    const box = b.parentElement;
+    box.lastElementChild.onclick = async () => {
+      try { await api(`/receipts/${encodeURIComponent(b.dataset.no)}/reverse`, {method: 'POST', body: {reason: box.querySelector('input').value.trim()}}); route(); }
+      catch (e) { showError(document.getElementById('ce'), e); }
+    };
+  }; });
 }
 
 window.addEventListener('hashchange', route);

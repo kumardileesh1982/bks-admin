@@ -197,7 +197,8 @@ def reverse_payment(s: Session, payment: m.Payment, reason: str, who: str) -> m.
     s.add(rev)
     s.flush()
     for a in list(payment.allocations):
-        s.get(m.Period, a.period_id).allocations.append(m.Allocation(payment_id=rev.id, amount=-a.amount))
+        period = s.get(m.Period, a.period_id)  # keep a reference while adding to it
+        period.allocations.append(m.Allocation(payment_id=rev.id, amount=-a.amount))
     s.flush()
     audit(s, who, "payment", payment.id, "reverse", after={"reversal": rev.id, "reason": reason})
     return rev

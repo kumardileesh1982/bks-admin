@@ -18,7 +18,7 @@ from .services import add_subscription, audit, paid_up_to, set_member_status
 
 router = APIRouter()
 FIELDS = [c for c in COLUMNS if c != "cpr"] + EXTRA
-HEADER = ["member_number", "cpr"] + FIELDS + ["paid_till"]
+HEADER = ["name", "member_number", "cpr"] + [f for f in FIELDS if f != "name"] + ["paid_till"]
 DATES = {"date_joined", "date_of_birth", "paid_till"}
 
 
@@ -38,6 +38,8 @@ def export(user: m.User = Depends(require("users.manage")), s: Session = Depends
     wb = Workbook()
     ws = wb.active
     ws.append(HEADER)
+    ws.freeze_panes = "B2"  # member name and headings stay visible
+    ws.column_dimensions["A"].width = 32
     for member in s.scalars(select(m.Member).order_by(m.Member.member_number)):
         ws.append([_value(member, k) for k in HEADER])
         for cell in ws[ws.max_row]:
