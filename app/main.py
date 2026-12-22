@@ -2,11 +2,17 @@ import os
 from contextlib import asynccontextmanager
 from datetime import date
 
+from pathlib import Path
+
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
 from . import models as m
+from .api_admin import router as admin_router
+from .api_members import router as members_router
 from .auth import require, router as auth_router
 from .billing import SUBSCRIPTION_CHARGES, build_periods, invoice_totals
 from .deps import SessionLocal, engine
@@ -44,11 +50,15 @@ production = os.getenv("ENVIRONMENT") == "production"
 app = FastAPI(title="BKS Members API", lifespan=lifespan,
               docs_url=None if production else "/docs", redoc_url=None, openapi_url=None if production else "/openapi.json")
 app.include_router(auth_router)
+app.include_router(members_router)
+app.include_router(admin_router)
+STATIC = Path(__file__).resolve().parent / "static"
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
-@app.get("/")
+@app.get("/", include_in_schema=False)
 def home():
-    return {"service": "BKS Members API", "status": "running"}
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/health")

@@ -10,10 +10,11 @@ Phase 1 so far: the billing rules, the database, the business rules on top of it
 - `app/main.py`: FastAPI app with `/health` and `/billing/preview`.
 - `app/auth.py`, `app/security.py`, `app/permissions.py`: staff login (password and token), roles, lock after 5 wrong attempts, and user management by the admin.
 - `migrations/`: Alembic migrations. The app applies them on every start, so tables are created or updated safely.
-- `tests/`: 30 tests, including the real Odoo invoices, roles and migrations.
+- `app/api_members.py`, `app/api_admin.py`, `app/static/`: member endpoints and the staff screens.
+- `tests/`: 39 tests, including the real Odoo invoices, roles and migrations.
 
 ## Run the tests
-    pip install -r requirements.txt
+    pip install -r requirements-dev.txt
     pytest
 
 ## Import members
@@ -25,6 +26,9 @@ Set `DATABASE_URL` to import into PostgreSQL. Without it a local `bks.db` file i
 2. In Render choose New, then Blueprint, and select the repository. `render.yaml` creates the web service and the PostgreSQL database.
 3. Check the plan names and region in the Render dashboard. Use a paid database with backups for real member data.
 The Docker image also runs on Amazon later.
+
+## Staff web screens
+Open the service address in a browser. Screens so far: login, forced password change, member search, member profile with dues, receive payment, and (admin only) import members from the Odoo Excel export. The pages are plain HTML and JavaScript in `app/static`, served by the same app, so there is nothing extra to deploy.
 
 ## Not built yet
 Login and roles, the staff screens, the library, Tally export, receivables, events, the BKS Elite app, messages, access control, and the Padasala system.

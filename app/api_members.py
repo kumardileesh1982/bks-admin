@@ -1,0 +1,108 @@
+"""Member search, profile and payments for the staff screens."""
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from . import models as m
+from .auth import require
+from .deps import get_db
+from .services import (BillingError, DuplicatePayment, balance, next_receipt_no, outstanding, paid_up_to,
+                       preview_payment, receive_payment, unpaid_periods)
+
+router = APIRouter()
+METHODS = {"cash", "card", "benefitpay", "bank"}
+
+
+def today() -> date:
+    return datetime.now(ZoneInfo("Asia/Bahrain")).date()
+
+
+def get_member(s: Session, number: str) -> m.Member:
+    member = s.scalar(select(m.Member).where(m.Member.member_number == number))
+    if member is None:
+        raise HTTPException(404, "No such member")
+    return member
+
+
+def mask(cpr: str | None) -> str | None:
+    return None if not cpr else "•" * max(len(cpr) - 3, 0) + cpr[-3:]
+
+
+@router.get("/members/search")
+def search(q: str = "", _: m.User = Depends(require("members.view")), s: Session = Depends(get_db)):
+    q = q.strip()
+    if len(q) < 2:
+        return []
+    like = f"%{q}%"
+    cond = [m.Member.member_number.like(q + "%"), m.Member.old_member_number.ilike(q + "%"), m.Member.name.ilike(like)]
+    digits = "".join(c for c in q if c.isdigit())
+    if len(digits) >= 4:
+        cond.append(m.Member.mobile.like(f"%{digits}%"))
+    rows = s.scalars(select(m.Member).where(or_(*cond)).order_by(m.Member.name).limit(20))
+    return [{"member_number": r.member_number, "old_member_number": r.old_member_number, "name": r.name,
+             "mobile": r.mobile, "status": r.status} for r in rows]
+
+
+@router.get("/members/{member_number}")
+def profile(member_number: str, user: m.User = Depends(require("members.view")), s: Session = Depends(get_db)):
+    member = get_member(s, member_number)
+    day = today()
+    dues = outstanding(s, member, day)
+    subs = []
+    for sub in member.subscriptions:
+        rows = [{"start": p.start_date, "end": p.end_date, "balance": str(balance(p)), "due": p.end_date <= day,
+                 "waived": p.waived} for p in unpaid_periods(sub)[:6]]
+        subs.append({"code": sub.type.code, "name": sub.type.name, "paid_up_to": paid_up_to(sub),
+                     "due_now": str(dues["by_subscription"][sub.type.code]), "unpaid_periods": rows})
+    s.commit()  # periods that have ended are saved
+    return {"member_number": member.member_number, "old_member_number": member.old_member_number, "title": member.title,
+            "name": member.name, "status": member.status, "mobile": member.mobile, "email": member.email,
+            "date_joined": member.date_joined, "cpr_masked": mask(member.cpr), "as_of": day,
+            "total_due": str(dues["total"]), "subscriptions": subs}
+
+
+@router.get("/members/{member_number}/payment-preview")
+def payment_preview(member_number: str, months: int = 1, codes: str = "", _: m.User = Depends(require("payments.receive")),
+                    s: Session = Depends(get_db)):
+    if not 1 <= months <= 60:
+        raise HTTPException(422, "Months must be between 1 and 60")
+    member = get_member(s, member_number)
+    try:
+        result = preview_payment(s, member, months, [c for c in codes.split(",") if c] or None)
+    except BillingError as e:
+        raise HTTPException(422, str(e))
+    finally:
+        s.rollback()  # a preview never saves anything
+    return result
+
+
+class PaymentIn(BaseModel):
+    months: int = Field(ge=1, le=60)
+    codes: list[str]
+    method: str
+    force: bool = False
+
+
+@router.post("/members/{member_number}/payments", status_code=201)
+def pay(member_number: str, body: PaymentIn, user: m.User = Depends(require("payments.receive")), s: Session = Depends(get_db)):
+    if body.method not in METHODS:
+        raise HTTPException(422, "Unknown payment method")
+    member = get_member(s, member_number)
+    day = today()
+    try:
+        amount = preview_payment(s, member, body.months, body.codes)["amount_due"]
+        payment = receive_payment(s, member, amount, body.method, day, next_receipt_no(s, day), user.username,
+                                  months=body.months, codes=body.codes, force=body.force)
+    except DuplicatePayment as e:
+        s.rollback()
+        raise HTTPException(409, str(e))
+    except BillingError as e:
+        s.rollback()
+        raise HTTPException(422, str(e))
+    s.commit()
+    return {"receipt_no": payment.receipt_no, "amount": str(payment.amount), "method": payment.method, "paid_on": day,
+            "paid_up_to": {x.type.code: paid_up_to(x) for x in member.subscriptions}}

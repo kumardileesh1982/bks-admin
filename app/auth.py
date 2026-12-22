@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from . import models as m
 from .deps import get_db
-from .permissions import ROLES, allowed
+from .permissions import PERMS, ROLES, allowed
 from .security import hash_password, make_token, read_token, verify_password
 from .services import audit, outstanding, paid_up_to
 
@@ -72,7 +72,7 @@ def login(body: LoginIn, s: Session = Depends(get_db)):
 @router.get("/auth/me")
 def me(user: m.User = Depends(current_user)):
     return {"username": user.username, "full_name": user.full_name, "role": user.role,
-            "must_change_password": user.must_change_password}
+            "must_change_password": user.must_change_password, "permissions": sorted(PERMS.get(user.role, set()))}
 
 
 class PasswordIn(BaseModel):

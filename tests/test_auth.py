@@ -1,51 +1,9 @@
 from datetime import date
 
-import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.pool import StaticPool
-
 from app import models as m
-from app.db import Base, make_session_factory
-from app.deps import get_db
-from app.main import app
-from app.security import hash_password
-from app.services import add_subscription, seed_defaults
+from app.services import add_subscription
 
-PW = "correct-horse-1"
-
-
-@pytest.fixture
-def env():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    Session = make_session_factory(engine)
-    with Session() as s:
-        seed_defaults(s)
-        s.commit()
-
-    def override():
-        with Session() as s:
-            yield s
-
-    app.dependency_overrides[get_db] = override
-    yield TestClient(app), Session
-    app.dependency_overrides.clear()
-
-
-def user(Session, name, role, must_change=False):
-    with Session() as s:
-        s.add(m.User(username=name, full_name=name.title(), role=role, password_hash=hash_password(PW),
-                     must_change_password=must_change))
-        s.commit()
-
-
-def login(client, name, pw=PW):
-    return client.post("/auth/login", json={"username": name, "password": pw})
-
-
-def headers(client, name):
-    return {"Authorization": "Bearer " + login(client, name).json()["access_token"]}
+from helpers import PW, headers, login, user
 
 
 def test_login_works_and_wrong_password_fails(env):

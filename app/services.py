@@ -235,3 +235,30 @@ def approve_waiver(s: Session, w: m.Waiver, approver: str, role: str):
             s.get(m.Period, pid).waived = True
         w.status = "approved"
         audit(s, approver, "waiver", w.id, "applied")
+
+
+def next_receipt_no(s: Session, on: date) -> str:
+    """BKS-2026-000123: one running number per year. The unique column stops any clash."""
+    prefix = f"BKS-{on.year}-"
+    last = s.scalar(select(m.Payment.receipt_no).where(m.Payment.receipt_no.like(prefix + "%"))
+                    .order_by(m.Payment.receipt_no.desc()).limit(1))
+    return f"{prefix}{(int(last.split('-')[2]) + 1 if last else 1):06d}"
+
+
+def preview_payment(s: Session, member: m.Member, months: int, codes: list[str] | None) -> dict:
+    """What paying `months` months of the chosen subscriptions would cover. The caller must roll back afterwards."""
+    subs = [x for x in member.subscriptions if codes is None or x.type.code in codes]
+    if not subs:
+        raise BillingError("No matching subscription")
+    periods, lines, vat, due = [], {}, ZERO, ZERO
+    for sub in subs:
+        ensure_unpaid_periods(s, sub, months)
+        for p in unpaid_periods(sub)[:months]:
+            periods.append({"subscription": sub.type.code, "start": p.start_date, "end": p.end_date, "amount_due": str(balance(p))})
+            for l in p.lines:
+                lines[l.charge_name] = money(lines.get(l.charge_name, ZERO) + l.amount)
+            vat = money(vat + p.vat)
+            due = money(due + balance(p))
+    untaxed = money(sum(lines.values(), ZERO))
+    return {"periods": periods, "lines": [{"name": k, "amount": str(v)} for k, v in lines.items()],
+            "untaxed": str(untaxed), "vat": str(vat), "total": str(money(untaxed + vat)), "amount_due": str(due)}
