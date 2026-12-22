@@ -35,6 +35,7 @@ const can = perm => me && (me.permissions.includes('*') || me.permissions.includ
 function shell(inner, active = 'members') {
   root.innerHTML = `<header class="bar"><b>BKS Administration</b>
     <nav><a href="#/" class="${active === 'members' ? 'on' : ''}">Members</a>
+      ${can('members.edit') ? '<a href="#/new">Add member</a>' : ''}
       ${can('users.manage') ? `<a href="#/import" class="${active === 'import' ? 'on' : ''}">Import</a>` : ''}</nav>
     <span>${esc(me.full_name)} · ${esc(me.role.replace('_', ' '))}</span>
     <button id="out">Log out</button></header><main>${inner}</main>`;
@@ -109,11 +110,12 @@ async function memberView(number) {
     ${Number(s.due_now) > 0 ? `<span class="tag wa">${bd(s.due_now)} due</span>` : '<span class="tag ok">Up to date</span>'}</div>`).join('');
   const periods = m.subscriptions.flatMap(s => s.unpaid_periods.map(p => ({...p, name: s.name})))
     .sort((a, b) => a.start.localeCompare(b.start)).map(p => `<div class="row"><span><b>${esc(p.name)}: ${date(p.start)} to ${date(p.end)}</b>
-    <div class="mu">${p.due ? 'Due ' + date(p.end) : 'Not yet due, due ' + date(p.end)}</div></span><b>${bd(p.balance)}</b></div>`).join('');
+    <div class="mu">${p.due ? 'Due since ' + date(p.start) : 'Not yet due, due on ' + date(p.start)}</div></span><b>${bd(p.balance)}</b></div>`).join('');
   shell(`<div class="card" style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:center">
       <div><h1>${esc(m.title ? m.title + ' ' : '')}${esc(m.name)}</h1>
       <div class="mu">Member ${esc(m.member_number)}${m.old_member_number ? ' · Old number ' + esc(m.old_member_number) : ''} · Joined ${date(m.date_joined)}</div>
       <div style="margin-top:10px"><span class="tag ${cls}">${label}</span></div></div>
+      <a class="btn p" href="#/details/${encodeURIComponent(m.member_number)}">Full details</a>
       ${can('payments.receive') ? `<a class="btn p" href="#/pay/${encodeURIComponent(m.member_number)}">Receive payment</a>` : ''}</div>
     ${blocked}
     <div class="grid"><section class="card"><h2>Outstanding dues</h2><div class="big">${bd(m.total_due)}</div>
@@ -213,11 +215,142 @@ async function route() {
   try { if (!me) me = await api('/auth/me'); } catch (e) { loginView(); return; }
   if (me.must_change_password) { passwordView(); return; }
   const [, page, arg] = hash.split('/');
-  if (page === 'member' && arg) return memberView(decodeURIComponent(arg));
+  if (page === 'member' && arg) return memberView(decodeURIComponent(arg)).then(() => fullMember(decodeURIComponent(arg)));
+  if (page === 'details' && arg) return detailsView(decodeURIComponent(arg));
+  if (page === 'new' && can('members.edit')) return detailsView(null);
   if (page === 'pay' && arg) return payView(decodeURIComponent(arg));
-  if (page === 'import' && can('users.manage')) return importView();
+  if (page === 'import' && can('users.manage')) return Promise.resolve(importView()).then(dataTools);
   if (page === 'login') history.replaceState(null, '', '#/');
   searchView();
 }
+/* ---------- full member details ---------- */
+async function detailsView(number) {
+  const tabs = {
+    Personal: ['title', 'name', 'cpr', 'old_member_number', 'date_joined', 'date_of_birth', 'blood_group', 'education', 'interests', 'proposed_by', 'seconded_by'],
+    Contact: ['mobile', 'whatsapp', 'phone', 'email', 'address_bahrain', 'address_india', 'kerala_district', 'emergency_bahrain', 'emergency_india'],
+    Work: ['profession', 'designation', 'company_name', 'other_clubs'],
+    Family: ['spouse', 'children', 'associate_member'],
+    Vehicles: ['vehicles'],
+  };
+  const labels = {cpr: 'CPR', date_joined: 'Date joined', date_of_birth: 'Date of birth', education: 'Highest education',
+    address_bahrain: 'Bahrain address', address_india: 'India address', emergency_bahrain: 'Emergency contact in Bahrain (name and number)',
+    emergency_india: 'Emergency contact in India (name and number)', whatsapp: 'WhatsApp', company_name: 'Company',
+    interests: 'Interests (separate with commas)', children: 'Children (names, separate with commas)', vehicles: 'Vehicle numbers (separate with commas)'};
+  const choices = {blood_group: ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'],
+    education: ['Degree', 'Post graduation', 'B.Tech', '+2', '10th', 'Nil']};
+  const label = k => labels[k] || (k[0].toUpperCase() + k.slice(1)).replaceAll('_', ' ');
+  shell('<div class="card">Loading...</div>');
+  let d = {};
+  try { if (number) d = await api(`/members/${encodeURIComponent(number)}/details`); }
+  catch (e) { shell(`<div class="card"><div class="msg er">${esc(e.message)}</div></div>`); return; }
+  const edit = can('members.edit');
+  const field = k => {
+    const v = d[k] || '';
+    const input = choices[k]
+      ? `<select data-k="${k}"><option value=""></option>${[...new Set([...choices[k], v].filter(Boolean))].map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+      : `<input data-k="${k}" type="${k.startsWith('date_') ? 'date' : 'text'}" value="${esc(v)}">`;
+    return `<label class="f">${esc(label(k))}${input}</label>`;
+  };
+  const names = number ? Object.keys(tabs) : ['New member'];
+  const fields = t => number ? tabs[t] : ['name', 'cpr', 'email', 'mobile', 'whatsapp', 'member_number', 'date_joined'];
+  const back = number ? `#/member/${encodeURIComponent(number)}` : '#/';
+  shell(`<div><h1>${number ? esc(d.name) : 'Add member'}</h1><div class="mu">${number ? 'Member ' + esc(number) + '. Save each tab before opening another.' : 'Leave member number empty to use the next number. Date joined empty means today.'} <a href="${back}">Back</a></div></div>
+    ${number ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">${names.map(t => `<button class="btn tab" data-t="${t}">${t}</button>`).join('')}</div>` : ''}
+    <section class="card" style="max-width:520px"><fieldset id="fs" ${edit ? '' : 'disabled'} style="border:0;padding:0;margin:0"></fieldset><div id="e"></div>
+    ${edit ? '<button class="btn p" id="save" style="margin-top:16px">Save</button>' : ''}</section>`);
+  let tab = names[0];
+  const draw = () => {
+    document.getElementById('fs').innerHTML = fields(tab).map(field).join('');
+    document.getElementById('e').innerHTML = '';
+    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('p', b.dataset.t === tab));
+  };
+  document.querySelectorAll('.tab').forEach(b => { b.onclick = () => { tab = b.dataset.t; draw(); }; });
+  draw();
+  if (!edit) return;
+  document.getElementById('save').onclick = async () => {
+    const body = {};
+    document.querySelectorAll('#fs [data-k]').forEach(i => { body[i.dataset.k] = i.value.trim() || null; });
+    const msg = document.getElementById('e');
+    try {
+      if (!number) { const r = await api('/members', {method: 'POST', body}); go('#/member/' + encodeURIComponent(r.member_number)); return; }
+      await api(`/members/${encodeURIComponent(number)}/details`, {method: 'PUT', body});
+      Object.assign(d, body);
+      msg.innerHTML = '<div class="msg ok">Saved.</div>';
+    } catch (e) { showError(msg, e); }
+  };
+}
+
+async function fullMember(number) {
+  const card = document.querySelector('.card');
+  if (!card) return;
+  const url = `/members/${encodeURIComponent(number)}`;
+  let d;
+  try { d = await api(url + '/details'); } catch (e) { return; }
+  const groups = {
+    Personal: ['title', 'name', 'cpr', 'old_member_number', 'date_joined', 'date_of_birth', 'blood_group', 'education', 'interests', 'proposed_by', 'seconded_by'],
+    Contact: ['mobile', 'whatsapp', 'phone', 'email', 'address_bahrain', 'address_india', 'kerala_district', 'emergency_bahrain', 'emergency_india'],
+    Work: ['profession', 'designation', 'company_name', 'other_clubs'],
+    Family: ['spouse', 'children', 'associate_member'],
+    Vehicles: ['vehicles'],
+  };
+  const name = k => k === 'cpr' ? 'CPR' : (k[0].toUpperCase() + k.slice(1)).replaceAll('_', ' ');
+  const box = document.createElement('div');
+  box.innerHTML = Object.entries(groups).map(([g, keys]) => `<section class="card" style="margin-top:12px"><h2>${g}</h2>
+    ${keys.map(k => `<div style="display:flex;gap:12px;padding:4px 0"><span class="mu" style="flex:0 0 40%">${name(k)}</span><span style="overflow-wrap:anywhere">${esc(d[k] || '—')}</span></div>`).join('')}</section>`).join('')
+    + (can('members.edit') ? `<section class="card" style="margin-top:12px"><h2>Change status</h2>
+    <label class="f">Status<select id="st"><option value="active">Active</option><option value="on_hold">On hold</option><option value="left">Left</option></select></label>
+    <label class="f">Reason<input id="why" maxlength="300"></label><div id="se"></div><button class="btn p" id="sb" style="margin-top:12px">Change status</button></section>` : '');
+  card.parentElement.appendChild(box);
+  const b = box.querySelector('#sb');
+  if (b) b.onclick = async () => {
+    try { await api(url + '/status', {method: 'POST', body: {status: box.querySelector('#st').value, reason: box.querySelector('#why').value.trim()}}); route(); }
+    catch (e) { showError(box.querySelector('#se'), e); }
+  };
+}
+
+async function dataTools() {
+  const card = document.querySelector('.card');
+  if (!card) return;
+  const {live} = await api('/admin/test-mode');
+  const box = document.createElement('div');
+  box.innerHTML = `<section class="card" style="margin-top:12px"><h2>Update members by Excel</h2>
+    <button class="btn" id="dl">Download members</button><label class="f">Edited file<input type="file" id="uf" accept=".xlsx"></label>
+    <button class="btn p" id="pv">Preview changes</button> <button class="btn p" id="ap" hidden>Confirm update</button><div id="ur"></div></section>
+    ${live ? '' : `<section class="card" style="margin-top:12px"><h2>Testing only</h2><div class="mu">Take a database backup first.</div>
+    <label class="f">Type DELETE TEST DATA to remove all members, dues and payments<input id="ct"></label><button class="btn" id="cb">Clear test data</button>
+    <label class="f">Type GO LIVE to switch off clearing forever<input id="gt"></label><button class="btn" id="gb">Go live</button><div id="tr"></div></section>`}`;
+  card.parentElement.appendChild(box);
+  const el = id => box.querySelector('#' + id);
+  const auth = {Authorization: 'Bearer ' + sessionStorage.getItem('t')};
+  el('dl').onclick = async () => {
+    const res = await fetch('/admin/members.xlsx', {headers: auth});
+    if (!res.ok) return showError(el('ur'), new Error('Download failed'));
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await res.blob()); a.download = 'members.xlsx'; a.click();
+  };
+  const send = async apply => {
+    if (!el('uf').files[0]) return showError(el('ur'), new Error('Choose the file first'));
+    const form = new FormData();
+    form.append('file', el('uf').files[0]);
+    const res = await fetch('/admin/update-members?apply=' + apply, {method: 'POST', headers: auth, body: form});
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok) return showError(el('ur'), new Error(r.detail || 'Upload failed'));
+    el('ur').innerHTML = `<p><b>${r.changes.length} changes ${r.applied ? 'saved' : 'found (not saved yet)'}</b></p>`
+      + r.problems.map(p => `<div class="msg er">${esc(p)}</div>`).join('')
+      + r.changes.slice(0, 200).map(c => `<div>${esc(c.member_number)} · ${esc(c.field)}: ${esc(c.old || '—')} → ${esc(c.new)}</div>`).join('');
+    el('ap').hidden = apply || !r.changes.length;
+  };
+  el('pv').onclick = () => send(false);
+  el('ap').onclick = () => send(true);
+  el('uf').onchange = () => { el('ap').hidden = true; };
+  if (live) return;
+  const act = async (path, input, done) => {
+    try { const r = await api(path, {method: 'POST', body: {confirm: el(input).value}}); el('tr').innerHTML = `<div class="msg ok">${done(r)}</div>`; }
+    catch (e) { showError(el('tr'), e); }
+  };
+  el('cb').onclick = () => act('/admin/clear-test-data', 'ct', r => `${r.removed} members removed.`);
+  el('gb').onclick = () => act('/admin/go-live', 'gt', () => 'The system is now live.');
+}
+
 window.addEventListener('hashchange', route);
 route();

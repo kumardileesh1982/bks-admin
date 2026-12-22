@@ -12,7 +12,9 @@ from sqlalchemy import select, text
 
 from . import models as m
 from .api_admin import router as admin_router
+from .api_details import router as details_router
 from .api_members import router as members_router
+from .api_tools import router as tools_router
 from .auth import require, router as auth_router
 from .billing import SUBSCRIPTION_CHARGES, build_periods, invoice_totals
 from .deps import SessionLocal, engine
@@ -52,6 +54,8 @@ app = FastAPI(title="BKS Members API", lifespan=lifespan,
 app.include_router(auth_router)
 app.include_router(members_router)
 app.include_router(admin_router)
+app.include_router(details_router)
+app.include_router(tools_router)
 STATIC = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
