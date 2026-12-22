@@ -7,7 +7,7 @@ from app import models as m
 from app.services import add_subscription
 
 
-def make_member(Session, number="10001", name="Rajan Nair", upto=date(2026, 9, 30), cpr="750800123"):
+def make_member(Session, number="10001", name="Rajan Nair", upto=date(2026, 10, 1), cpr="750800123"):
     with Session() as s:
         mem = m.Member(member_number=number, old_member_number="A512", name=name, mobile="+97339001234", cpr=cpr)
         s.add(mem)

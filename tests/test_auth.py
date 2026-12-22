@@ -42,9 +42,9 @@ def test_roles_limit_what_people_can_do(env):
         mem = m.Member(member_number="10001", name="Sample")
         s.add(mem)
         s.flush()
-        add_subscription(s, mem, "membership", date(2026, 9, 30), "test")
+        add_subscription(s, mem, "membership", date(2026, 10, 1), "test")
         s.commit()
-    url = "/members/10001/dues?as_of=2026-12-20"
+    url = "/members/10001/dues?as_of=2026-11-20"
     assert client.get(url, headers=headers(client, "lib")).status_code == 403
     r = client.get(url, headers=headers(client, "acc"))
     assert r.status_code == 200 and r.json()["total"] == "5.500"

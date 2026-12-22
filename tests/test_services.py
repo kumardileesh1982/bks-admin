@@ -9,10 +9,10 @@ from app.services import (BillingError, DuplicatePayment, add_subscription, appl
                           can_use_services, outstanding, paid_up_to, premises_access, receive_payment,
                           request_waiver, reverse_payment, set_member_status)
 
-AS_OF = date(2026, 12, 20)
+AS_OF = date(2026, 11, 20)
 
 
-def member(s, number="10001", upto=date(2026, 9, 30), badminton=True):
+def member(s, number="10001", upto=date(2026, 10, 1), badminton=True):
     mem = m.Member(member_number=number, name="Sample Member")
     s.add(mem)
     s.flush()
@@ -25,7 +25,7 @@ def member(s, number="10001", upto=date(2026, 9, 30), badminton=True):
 def test_outstanding_matches_the_design_example(s):
     mem = member(s)
     assert outstanding(s, mem, AS_OF)["total"] == D("12.100")
-    assert outstanding(s, mem, date(2026, 12, 30))["total"] == D("18.150")
+    assert outstanding(s, mem, date(2026, 12, 1))["total"] == D("18.150")
 
 
 def test_badminton_needs_membership(s):
@@ -46,9 +46,9 @@ def test_payment_moves_paid_up_to_and_clears_dues(s):
 
 
 def test_advance_payment_creates_future_periods(s):
-    mem = member(s, upto=date(2026, 12, 20), badminton=False)
+    mem = member(s, upto=date(2026, 11, 20), badminton=False)
     receive_payment(s, mem, "33.000", "card", AS_OF, "R2", "staff", months=12)
-    assert paid_up_to(mem.subscriptions[0]) == date(2027, 12, 20)
+    assert paid_up_to(mem.subscriptions[0]) == date(2027, 11, 19)
     assert outstanding(s, mem, date(2027, 6, 1))["total"] == D("0.000")
 
 
@@ -86,7 +86,7 @@ def test_large_waiver_needs_president_and_not_the_requester(s):
     assert w.status == "pending"
     approve_waiver(s, w, "p1", "president")
     assert w.status == "approved"
-    assert outstanding(s, mem, date(2026, 11, 30))["total"] == D("5.500")  # 2 periods left
+    assert outstanding(s, mem, date(2026, 11, 30))["total"] == D("8.250")  # 3 periods left
 
 
 def test_hold_blocks_services_and_access(s):
@@ -99,7 +99,7 @@ def test_hold_blocks_services_and_access(s):
 
 
 def test_expired_membership_blocked_until_manual_allow(s):
-    mem = member(s, upto=date(2026, 9, 30))
+    mem = member(s, upto=date(2026, 10, 1))
     assert premises_access(mem, AS_OF) == (False, "Blocked: paid up to 2026-09-30")
     mem.access_manual_until = date(2027, 1, 31)
     assert premises_access(mem, AS_OF)[0]
@@ -128,5 +128,5 @@ def test_import_creates_members_and_flags_gaps(s):
     rep = import_members(s, rows)
     assert rep["created"] == 2 and len(rep["review"]) == 1
     one = s.query(m.Member).filter_by(member_number="10002").one()
-    assert one.mobile == "+97339123456" and paid_up_to(one.subscriptions[0]) == date(2026, 12, 31)
+    assert one.mobile == "+97339123456" and paid_up_to(one.subscriptions[0]) == date(2026, 12, 31) and one.subscriptions[0].next_start == date(2027, 1, 1)
     assert import_members(s, rows)["skipped_existing"] == 2

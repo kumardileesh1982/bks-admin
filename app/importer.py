@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -88,7 +88,7 @@ def import_members(s: Session, rows, who: str = "import") -> dict:
         s.add(mem)
         s.flush()
         if upto:
-            add_subscription(s, mem, "membership", upto, who)
+            add_subscription(s, mem, "membership", upto + timedelta(days=1), who)  # starts the day after paid till
         audit(s, who, "member", mem.id, "import", after={"member_number": number})
         report["created"] += 1
         if issues:

@@ -54,11 +54,11 @@ def profile(member_number: str, user: m.User = Depends(require("members.view")),
     dues = outstanding(s, member, day)
     subs = []
     for sub in member.subscriptions:
-        rows = [{"start": p.start_date, "end": p.end_date, "balance": str(balance(p)), "due": p.end_date <= day,
+        rows = [{"start": p.start_date, "end": p.end_date, "balance": str(balance(p)), "due": p.start_date <= day,
                  "waived": p.waived} for p in unpaid_periods(sub)[:6]]
         subs.append({"code": sub.type.code, "name": sub.type.name, "paid_up_to": paid_up_to(sub),
                      "due_now": str(dues["by_subscription"][sub.type.code]), "unpaid_periods": rows})
-    s.commit()  # periods that have ended are saved
+    s.commit()  # periods that have started are saved
     return {"member_number": member.member_number, "old_member_number": member.old_member_number, "title": member.title,
             "name": member.name, "status": member.status, "mobile": member.mobile, "email": member.email,
             "date_joined": member.date_joined, "cpr_masked": mask(member.cpr), "as_of": day,

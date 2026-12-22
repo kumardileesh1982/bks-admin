@@ -38,6 +38,7 @@ class Member(Base):
     date_joined: Mapped[date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(10), default="active")  # active, on_hold, left
     access_manual_until: Mapped[date | None] = mapped_column(Date)
+    extra: Mapped[dict | None] = mapped_column(JSON)  # family, emergency contacts, vehicles etc.
     subscriptions: Mapped[list["MemberSubscription"]] = relationship(back_populates="member")
 
 
