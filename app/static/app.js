@@ -37,6 +37,7 @@ function shell(inner, active = 'members') {
     <nav><a href="#/" class="${active === 'members' ? 'on' : ''}">Members</a>
       ${can('members.edit') ? '<a href="#/new">Add member</a>' : ''}
       ${can('payments.receive') ? '<a href="#/collection">Collection</a>' : ''}
+      ${can('members.view') ? '<a href="#/access">Access</a>' : ''}${can('events.manage') ? '<a href="#/events">Events</a>' : ''}
       ${can('users.manage') ? `<a href="#/import" class="${active === 'import' ? 'on' : ''}">Import</a>` : ''}</nav>
     <span>${esc(me.full_name)} · ${esc(me.role.replace('_', ' '))}</span>
     <button id="out">Log out</button></header><main>${inner}</main>`;
@@ -218,6 +219,8 @@ async function route() {
   const [, page, arg] = hash.split('/');
   if (page === 'member' && arg) return memberView(decodeURIComponent(arg)).then(() => fullMember(decodeURIComponent(arg)));
   if (page === 'collection' && can('payments.receive')) return collectionView(arg);
+  if (page === 'access' && can('members.view')) return accessView();
+  if (page === 'events' && can('events.manage')) return eventsView();
   if (page === 'details' && arg) return detailsView(decodeURIComponent(arg));
   if (page === 'new' && can('members.edit')) return detailsView(null);
   if (page === 'pay' && arg) return payView(decodeURIComponent(arg));
@@ -303,6 +306,13 @@ async function fullMember(number) {
     <label class="f">Status<select id="st"><option value="active">Active</option><option value="on_hold">On hold</option><option value="left">Left</option></select></label>
     <label class="f">Reason<input id="why" maxlength="300"></label><div id="se"></div><button class="btn p" id="sb" style="margin-top:12px">Change status</button></section>` : '');
   card.parentElement.appendChild(box);
+  if (can('members.edit')) {
+    box.insertAdjacentHTML('beforeend', '<section class="card" style="margin-top:12px"><h2>Membership card QR</h2><button class="btn" id="cq">Show QR</button><div id="ci"></div></section>');
+    box.querySelector('#cq').onclick = async () => {
+      const res = await fetch(url + '/card.svg', {headers: {Authorization: 'Bearer ' + sessionStorage.getItem('t')}});
+      if (res.ok) box.querySelector('#ci').innerHTML = '<div style="max-width:220px;background:#fff">' + (await res.text()).replace('<svg ', '<svg viewBox="0 0 264 264" style="width:100%;height:auto" ') + '</div>';
+    };
+  }
   const b = box.querySelector('#sb');
   if (b) b.onclick = async () => {
     try { await api(url + '/status', {method: 'POST', body: {status: box.querySelector('#st').value, reason: box.querySelector('#why').value.trim()}}); route(); }
@@ -375,6 +385,59 @@ async function collectionView(day) {
       catch (e) { showError(document.getElementById('ce'), e); }
     };
   }; });
+}
+
+/* Access control and event pass screens. Uses its api, shell, esc and can. */
+const jf = id => document.getElementById(id).value.trim();
+const act = async (fn, redraw) => { try { await fn(); await redraw(); } catch (e) { showError(document.getElementById('xe'), e); } };
+
+async function accessView() {
+  const r = await api('/access');
+  const mng = can('access.manage');
+  shell(`<div><h1>Access control</h1><div class="mu">Devices are not connected yet. Use the QR check below (a USB scanner also works).</div></div><div id="xe"></div>
+    <section class="card"><h2>Check a QR</h2><input id="qc" placeholder="Scan here" aria-label="QR code" autofocus><div id="qr"></div></section>
+    <section class="card"><h2>Grace period</h2><input id="gd" type="number" min="0" value="${r.grace_days}" aria-label="Grace days" ${mng ? '' : 'disabled'}> days ${mng ? '<button class="btn" id="gs">Save</button>' : ''}</section>
+    ${mng ? `<section class="card"><h2>Allow or block manually</h2><label class="f">Member number<input id="om"></label><label class="f">Action<select id="oa"><option value="1">Allow</option><option value="">Block</option></select></label>
+    <label class="f">Until<input id="ou" type="date"></label><label class="f">Reason<input id="or"></label><button class="btn p" id="os">Save</button></section>` : ''}
+    <section class="card"><h2>Manual list</h2>${r.manual.map(x => `<div>${esc(x.member_number)} ${esc(x.name)} · ${x.allow ? 'Allowed' : 'Blocked'} until ${esc(x.until)} · ${esc(x.reason)}</div>`).join('') || 'None'}</section>
+    <section class="card"><h2>Entry log</h2>${r.log.map(x => `<div>${new Date(x.at).toLocaleString('en-GB')} · ${esc(x.who)} · <b>${x.allowed ? 'ALLOWED' : 'REFUSED'}</b> · ${esc(x.reason)}</div>`).join('') || 'No entries'}</section>`, 'access');
+  const qc = document.getElementById('qc');
+  qc.onkeydown = async e => {
+    if (e.key !== 'Enter' || !qc.value.trim()) return;
+    try {
+      const x = await api('/access/check', {method: 'POST', body: {code: qc.value.trim()}});
+      document.getElementById('qr').innerHTML = `<div class="msg ${x.allowed ? 'ok' : 'er'}"><b>${x.allowed ? 'ALLOWED' : 'REFUSED'}</b> ${esc(x.who)} · ${esc(x.reason)}</div>`;
+      qc.value = '';
+    } catch (err) { showError(document.getElementById('xe'), err); }
+  };
+  if (!mng) return;
+  document.getElementById('gs').onclick = () => act(() => api('/access/grace', {method: 'PUT', body: {days: Number(jf('gd'))}}), accessView);
+  document.getElementById('os').onclick = () => act(() => api('/access/override', {method: 'POST', body: {member_number: jf('om'), allow: !!jf('oa'), until: jf('ou'), reason: jf('or')}}), accessView);
+}
+
+async function eventsView() {
+  const list = await api('/events');
+  const issue = can('passes.issue');
+  const link = p => `${location.origin}/public/pass/${p.code}`;
+  shell(`<div><h1>Event passes</h1></div><div id="xe"></div>
+    <section class="card"><h2>New event</h2><label class="f">Name<input id="en"></label><label class="f">Date<input id="ed" type="date"></label><label class="f">Pass limit<input id="el" type="number" value="500"></label>
+    <label><input type="checkbox" id="ea"> Issue to all registered</label> <label><input type="checkbox" id="er"> Allow re-entry</label> <button class="btn p" id="es">Create</button></section>
+    ${list.map(e => `<section class="card" data-e="${e.id}"><h2>${esc(e.name)} · ${esc(e.day)}</h2>
+      <input class="rn" placeholder="Name" aria-label="Name"><input class="rm" placeholder="Mobile with country code" aria-label="Mobile"><input class="rp" type="number" value="1" min="1" aria-label="Persons"><button class="btn add">Register</button>
+      ${issue && e.approve_all ? '<button class="btn p all">Issue all</button>' : ''}
+      ${e.passes.map(p => `<div style="padding:4px 0">${esc(p.name)} · ${esc(p.mobile)} · ${p.persons} · ${esc(p.status)}${p.used ? ' · entered' : ''}
+        ${issue && p.status === 'pending' ? `<button class="btn" data-p="${p.id}/issue">Approve</button>` : ''}
+        ${issue && p.status !== 'cancelled' ? `<button class="btn" data-p="${p.id}/cancel">Cancel</button>` : ''}
+        ${p.status === 'issued' ? `<a href="${link(p)}" target="_blank">QR</a> <a target="_blank" rel="noopener" href="https://wa.me/${esc(p.mobile.replace(/\D/g, ''))}?text=${encodeURIComponent(`${e.name} entry pass: ${link(p)}`)}">WhatsApp</a>` : ''}</div>`).join('')}</section>`).join('')}`, 'events');
+  const post = (path, body) => act(() => api(path, {method: 'POST', body}), eventsView);
+  document.getElementById('es').onclick = () => post('/events', {name: jf('en'), day: jf('ed'), pass_limit: Number(jf('el')), approve_all: document.getElementById('ea').checked, reentry: document.getElementById('er').checked});
+  document.querySelectorAll('[data-e]').forEach(box => {
+    const v = c => box.querySelector(c).value.trim();
+    box.querySelector('.add').onclick = () => post(`/events/${box.dataset.e}/registrations`, {name: v('.rn'), mobile: v('.rm'), persons: Number(v('.rp'))});
+    const all = box.querySelector('.all');
+    if (all) all.onclick = () => post(`/events/${box.dataset.e}/issue-all`);
+  });
+  document.querySelectorAll('[data-p]').forEach(b => { b.onclick = () => post('/passes/' + b.dataset.p); });
 }
 
 window.addEventListener('hashchange', route);

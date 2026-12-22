@@ -20,7 +20,7 @@ function words(n) {
     <h1>THE BAHRAIN KERALEEYA SAMAJAM</h1><div>Registration No. Y 18/N/T.A.J.R. P.O. Box 757, Tel: 17 251 878, Email: bksamajam@gmail.com</div>
     <div>VAT No. 220013222300002</div></div></header><h2>TAX INVOICE / RECEIPT</h2>
     ${r.reversed || r.net.startsWith('-') ? '<div class="rev">REVERSED</div>' : ''}
-    <div class="line"><b>${esc(r.name)}</b><span>${esc(r.member_number)}</span><span>Receipt No: <b>${esc(r.receipt_no)}</b><br>Date: ${day(r.date)}</span></div>
+    <div class="line"><b>${esc(r.name)}</b><span>Membership No: <b>${esc(r.member_number)}</b><br>Old Membership No: <b>${esc(r.old_member_number || '—')}</b></span><span>Receipt No: <b>${esc(r.receipt_no)}</b><br>Date: ${day(r.date)}</span></div>
     <table><thead><tr><th>SNo</th><th>Item</th><th>From</th><th>To</th><th class="num">Amount</th><th class="num">Months</th><th class="num">Total</th></tr></thead>
     <tbody>${r.items.map((i, n) => `<tr><td>${n + 1}</td><td>${esc(i.item)}</td><td>${day(i.from)}</td><td>${day(i.to)}</td><td class="num">${i.amount}</td><td class="num">${i.months}</td><td class="num">${i.total}</td></tr>`).join('')}</tbody></table>
     <div class="line"><span>Payment Type: ${esc(r.method.toUpperCase())}</span><span>VAT: ${r.vat}</span><span class="num">Gross Amount: ${r.gross}<br><b>Net Amount: ${r.net}</b></span></div>

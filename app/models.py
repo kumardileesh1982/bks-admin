@@ -186,3 +186,54 @@ class User(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime)  # UTC, no timezone
+
+
+class Setting(Base):
+    __tablename__ = "settings_kv"
+    key: Mapped[str] = mapped_column(String(50), primary_key=True)
+    value: Mapped[str] = mapped_column(String(200))
+
+
+class AccessOverride(Base):
+    __tablename__ = "access_overrides"
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), primary_key=True)
+    allow: Mapped[bool] = mapped_column(Boolean)
+    until: Mapped[date] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(String(300))
+
+
+class MemberCard(Base):
+    __tablename__ = "member_cards"
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+
+
+class Event(Base):
+    __tablename__ = "events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    day: Mapped[date] = mapped_column(Date)
+    pass_limit: Mapped[int] = mapped_column(Integer)
+    approve_all: Mapped[bool] = mapped_column(Boolean)
+    reentry: Mapped[bool] = mapped_column(Boolean)
+
+
+class EventPass(Base):
+    __tablename__ = "event_passes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    mobile: Mapped[str] = mapped_column(String(20))
+    persons: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending, issued, cancelled
+    code: Mapped[str | None] = mapped_column(String(40), unique=True)
+    used: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class AccessLog(Base):
+    __tablename__ = "access_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    who: Mapped[str] = mapped_column(String(200))
+    allowed: Mapped[bool] = mapped_column(Boolean)
+    reason: Mapped[str] = mapped_column(String(100))

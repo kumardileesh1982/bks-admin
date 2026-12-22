@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
 from . import models as m
+from .api_access import router as access_router
 from .api_admin import router as admin_router
 from .api_details import router as details_router
 from .api_members import router as members_router
@@ -58,6 +59,7 @@ app.include_router(admin_router)
 app.include_router(details_router)
 app.include_router(tools_router)
 app.include_router(receipts_router)
+app.include_router(access_router)
 STATIC = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

@@ -61,6 +61,7 @@ def receipt(no: str, t: str, s: Session = Depends(get_db)):
     reversed_ = s.scalar(select(m.Payment.id).where(m.Payment.reverses_id == p.id)) is not None
     return {"receipt_no": p.receipt_no, "date": p.paid_on, "method": p.method, "by": p.created_by,
             "name": member.name if member else p.payer_name, "member_number": member.member_number if member else "",
+            "old_member_number": (member.old_member_number if member else None) or "",
             "items": items, "vat": f"{vat:.3f}", "gross": f"{p.amount - vat:.3f}", "net": f"{p.amount:.3f}",
             "reversed": reversed_}
 

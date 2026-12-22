@@ -6,8 +6,8 @@ PERMS: dict[str, set[str]] = {
     "president": {"members.view", "waiver.approve", "waiver.approve_large", "reports.view"},
     "accounts": {"members.view", "members.edit", "payments.receive", "payments.reverse", "waiver.request", "reports.view"},
     "membership": {"members.view", "members.edit", "waiver.request"},
-    "office_secretary": {"members.view", "members.edit", "payments.receive", "library.use", "library.guest_create"},
-    "office_staff": {"members.view", "payments.receive", "waiver.request", "library.use"},
+    "office_secretary": {"members.view", "members.edit", "payments.receive", "library.use", "library.guest_create", "events.manage", "passes.issue", "access.manage"},
+    "office_staff": {"members.view", "payments.receive", "waiver.request", "library.use", "events.manage"},
     "library": {"library.use"},
     "badminton": {"badminton.view"},
 }
