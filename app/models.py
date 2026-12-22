@@ -84,15 +84,24 @@ class ChargeRate(Base):
 
 class MemberSubscription(Base):
     __tablename__ = "member_subscriptions"
-    __table_args__ = (UniqueConstraint("member_id", "type_id"),)
+    __table_args__ = (UniqueConstraint("member_id", "type_id", "person", name="uq_subscription_person"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
     type_id: Mapped[int] = mapped_column(ForeignKey("subscription_types.id"))
+    person: Mapped[str] = mapped_column(String(200), default="", server_default="")  # "" means the member
     anchor_day: Mapped[int] = mapped_column(Integer)
     next_start: Mapped[date] = mapped_column(Date)  # start of the next period to be created
     member: Mapped[Member] = relationship(back_populates="subscriptions")
     type: Mapped[SubscriptionType] = relationship()
     periods: Mapped[list["Period"]] = relationship(back_populates="subscription", order_by="Period.start_date")
+
+    @property
+    def key(self) -> str:
+        return f"{self.type.code}.{self.id}" if self.person else self.type.code
+
+    @property
+    def label(self) -> str:
+        return f"{self.type.name} - {self.person}" if self.person else self.type.name
 
 
 class Period(Base):
@@ -237,3 +246,46 @@ class AccessLog(Base):
     who: Mapped[str] = mapped_column(String(200))
     allowed: Mapped[bool] = mapped_column(Boolean)
     reason: Mapped[str] = mapped_column(String(100))
+
+
+class Book(Base):
+    __tablename__ = "books"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    barcode: Mapped[str] = mapped_column(String(40), unique=True)
+    book_no: Mapped[str | None] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(300))
+    author: Mapped[str | None] = mapped_column(String(200))
+    category: Mapped[str | None] = mapped_column(String(100))
+    publisher: Mapped[str | None] = mapped_column(String(200))
+    issued: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Loan(Base):
+    __tablename__ = "loans"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id"))
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
+    issued_on: Mapped[date] = mapped_column(Date)
+    returned_on: Mapped[date | None] = mapped_column(Date)
+
+
+class FamilyMember(Base):
+    __tablename__ = "family_members"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
+    relation: Mapped[str] = mapped_column(String(10))  # spouse or child
+    name: Mapped[str] = mapped_column(String(200))
+    date_of_birth: Mapped[date | None] = mapped_column(Date)
+    exception_reason: Mapped[str | None] = mapped_column(String(300))  # child aged 18 or over
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class MemberLogin(Base):
+    """One-time login code for a member."""
+    __tablename__ = "member_logins"
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires: Mapped[int] = mapped_column(Integer)  # unix seconds
+    sent_at: Mapped[int] = mapped_column(Integer)
+    tries: Mapped[int] = mapped_column(Integer, default=0)

@@ -1,0 +1,4 @@
+body{font:16px Arial,sans-serif;color:#251c5c;background:#fff;margin:0;text-align:center}
+main{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}
+article{flex:0 0 100%;scroll-snap-align:center;box-sizing:border-box;padding:24px}
+article img{width:100%;max-width:280px}article img.logo{width:80px}

@@ -1,0 +1,4 @@
+body{font:16px Arial,sans-serif;color:#251c5c;background:#f6f6fb;max-width:460px;margin:auto;padding:16px;text-align:center}
+body>img{width:80px}section{background:#fff;border-radius:12px;padding:16px;margin:12px 0;text-align:left}
+input,button,.btn{box-sizing:border-box;width:100%;padding:12px;margin:6px 0;border:1px solid #251c5c;border-radius:8px;font:inherit}
+button,.btn{display:block;background:#251c5c;color:#fff;text-align:center;text-decoration:none}

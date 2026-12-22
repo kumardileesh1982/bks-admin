@@ -56,8 +56,8 @@ def profile(member_number: str, user: m.User = Depends(require("members.view")),
     for sub in member.subscriptions:
         rows = [{"start": p.start_date, "end": p.end_date, "balance": str(balance(p)), "due": p.start_date <= day,
                  "waived": p.waived} for p in unpaid_periods(sub)[:6]]
-        subs.append({"code": sub.type.code, "name": sub.type.name, "paid_up_to": paid_up_to(sub),
-                     "due_now": str(dues["by_subscription"][sub.type.code]), "unpaid_periods": rows})
+        subs.append({"code": sub.key, "name": sub.label, "paid_up_to": paid_up_to(sub),
+                     "due_now": str(dues["by_subscription"][sub.key]), "unpaid_periods": rows})
     s.commit()  # periods that have started are saved
     return {"member_number": member.member_number, "old_member_number": member.old_member_number, "title": member.title,
             "name": member.name, "status": member.status, "mobile": member.mobile, "email": member.email,
@@ -105,4 +105,4 @@ def pay(member_number: str, body: PaymentIn, user: m.User = Depends(require("pay
         raise HTTPException(422, str(e))
     s.commit()
     return {"receipt_no": payment.receipt_no, "amount": str(payment.amount), "method": payment.method, "paid_on": day,
-            "paid_up_to": {x.type.code: paid_up_to(x) for x in member.subscriptions}}
+            "paid_up_to": {x.key: paid_up_to(x) for x in member.subscriptions}}

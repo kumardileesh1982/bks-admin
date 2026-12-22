@@ -98,18 +98,19 @@ def outstanding(s: Session, member: m.Member, as_of: date) -> dict:
     by_sub: dict[str, Decimal] = {}
     for sub in member.subscriptions:
         accrue(s, sub, as_of)
-        by_sub[sub.type.code] = money(sum((balance(p) for p in sub.periods if p.start_date <= as_of), ZERO))
+        by_sub[sub.key] = money(sum((balance(p) for p in sub.periods if p.start_date <= as_of), ZERO))
     return {"total": money(sum(by_sub.values(), ZERO)), "by_subscription": by_sub}
 
 
 # ---- members and subscriptions -------------------------------------------
-def add_subscription(s: Session, member: m.Member, code: str, next_start: date, who: str, anchor_day: int | None = None):
+def add_subscription(s: Session, member: m.Member, code: str, next_start: date, who: str, anchor_day: int | None = None,
+                     person: str = ""):
     t = s.scalar(select(m.SubscriptionType).where(m.SubscriptionType.code == code))
     if t is None:
         raise BillingError(f"Unknown subscription {code}")
-    if t.requires_membership and not any(x.type.code == "membership" for x in member.subscriptions):
+    if t.requires_membership and not any(x.type.code == "membership" and not x.person for x in member.subscriptions):
         raise BillingError(f"{t.name} needs an active Membership")
-    sub = m.MemberSubscription(member=member, type=t, next_start=next_start, anchor_day=anchor_day or next_start.day)
+    sub = m.MemberSubscription(member=member, type=t, person=person, next_start=next_start, anchor_day=anchor_day or next_start.day)
     s.add(sub)
     s.flush()
     audit(s, who, "subscription", sub.id, "add", after={"member": member.member_number, "type": code, "next_start": str(next_start)})
@@ -146,7 +147,7 @@ def premises_access(member: m.Member, today: date) -> tuple[bool, str]:
         return False, f"Blocked: {member.status.replace('_', ' ')}"
     if member.access_manual_until and member.access_manual_until >= today:
         return True, f"Manual allow until {member.access_manual_until}"
-    mem = next((x for x in member.subscriptions if x.type.code == "membership"), None)
+    mem = next((x for x in member.subscriptions if x.type.code == "membership" and not x.person), None)
     if mem is None:
         return False, "Blocked: no membership"
     upto = paid_up_to(mem)
@@ -159,7 +160,7 @@ def premises_access(member: m.Member, today: date) -> tuple[bool, str]:
 def receive_payment(s: Session, member: m.Member, amount, method: str, paid_on: date, receipt_no: str, who: str,
                     months: int = 1, codes: list[str] | None = None, force: bool = False) -> m.Payment:
     amount = money(amount)
-    subs = [x for x in member.subscriptions if codes is None or x.type.code in codes]
+    subs = [x for x in member.subscriptions if codes is None or x.key in codes]
     if not subs:
         raise BillingError("No matching subscription")
     dup = s.scalar(select(m.Payment).where(m.Payment.member_id == member.id, m.Payment.amount == amount,
@@ -248,14 +249,14 @@ def next_receipt_no(s: Session, on: date) -> str:
 
 def preview_payment(s: Session, member: m.Member, months: int, codes: list[str] | None) -> dict:
     """What paying `months` months of the chosen subscriptions would cover. The caller must roll back afterwards."""
-    subs = [x for x in member.subscriptions if codes is None or x.type.code in codes]
+    subs = [x for x in member.subscriptions if codes is None or x.key in codes]
     if not subs:
         raise BillingError("No matching subscription")
     periods, lines, vat, due = [], {}, ZERO, ZERO
     for sub in subs:
         ensure_unpaid_periods(s, sub, months)
         for p in unpaid_periods(sub)[:months]:
-            periods.append({"subscription": sub.type.code, "start": p.start_date, "end": p.end_date, "amount_due": str(balance(p))})
+            periods.append({"subscription": sub.key, "start": p.start_date, "end": p.end_date, "amount_due": str(balance(p))})
             for l in p.lines:
                 lines[l.charge_name] = money(lines.get(l.charge_name, ZERO) + l.amount)
             vat = money(vat + p.vat)

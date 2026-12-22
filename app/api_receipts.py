@@ -52,8 +52,9 @@ def receipt(no: str, t: str, s: Session = Depends(get_db)):
         period = s.get(m.Period, a.period_id)
         vat += period.vat if a.amount > 0 else -period.vat
         for line in s.scalars(select(m.PeriodLine).where(m.PeriodLine.period_id == period.id).order_by(m.PeriodLine.id)):
-            r = rows.setdefault((line.charge_name, line.amount), {
-                "item": _item(line.charge_name), "from": period.start_date, "to": period.end_date,
+            person = period.subscription.person
+            r = rows.setdefault((person, line.charge_name, line.amount), {
+                "item": _item(line.charge_name) + (f" ({person})" if person else ""), "from": period.start_date, "to": period.end_date,
                 "amount": line.amount, "months": 0})
             r["from"], r["to"] = min(r["from"], period.start_date), max(r["to"], period.end_date)
             r["months"] += 1

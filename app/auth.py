@@ -155,4 +155,4 @@ def member_dues(member_number: str, as_of: date | None = None, _: m.User = Depen
     s.commit()  # periods that have ended are saved
     return {"member_number": member.member_number, "name": member.name, "status": member.status, "as_of": day,
             "total": str(result["total"]), "by_subscription": {k: str(v) for k, v in result["by_subscription"].items()},
-            "paid_up_to": {x.type.code: paid_up_to(x) for x in member.subscriptions}}
+            "paid_up_to": {x.key: paid_up_to(x) for x in member.subscriptions}}

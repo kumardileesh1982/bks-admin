@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import models as m
+from .api_family import card_allowed
 from .api_members import get_member, today
 from .auth import require
 from .deps import get_db
@@ -29,7 +30,7 @@ def decide(s: Session, member: m.Member) -> tuple[bool, str]:
         return o.allow, "Manually allowed" if o.allow else "Manually blocked"
     if member.status != "active":
         return False, "Member is " + member.status.replace("_", " ")
-    sub = next((x for x in member.subscriptions if x.type.code == "membership"), None)
+    sub = next((x for x in member.subscriptions if x.type.code == "membership" and not x.person), None)
     if sub is None:
         return False, "No membership subscription"
     # paid_up_to + 1 is the first unpaid day; grace days are free after it starts
@@ -102,8 +103,15 @@ def check(body: Code, user: m.User = Depends(require("members.view")), s: Sessio
     code = body.code.strip()
     card_ = s.scalar(select(m.MemberCard).where(m.MemberCard.code == code))
     p = s.scalar(select(m.EventPass).where(m.EventPass.code == code).with_for_update())
+    fam = s.scalar(select(m.FamilyMember).where(m.FamilyMember.code == code))
     who, ok, reason = "Unknown", False, "QR not recognised"
-    if card_:
+    if fam:
+        member = s.get(m.Member, fam.member_id)
+        ok, reason = card_allowed(fam)
+        if ok:  # family entry also follows the member's status and dues
+            ok, reason = decide(s, member)
+        who = f"{fam.name} ({fam.relation} of {member.member_number})"[:200]
+    elif card_:
         member = s.get(m.Member, card_.member_id)
         who, (ok, reason) = f"{member.member_number} {member.name}"[:200], decide(s, member)
     elif p:

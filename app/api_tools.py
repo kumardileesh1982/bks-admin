@@ -23,7 +23,7 @@ DATES = {"date_joined", "date_of_birth", "paid_till"}
 
 
 def _membership(member):
-    return next((x for x in member.subscriptions if x.type.code == "membership"), None)
+    return next((x for x in member.subscriptions if x.type.code == "membership" and not x.person), None)
 
 
 def _value(member, key):
@@ -143,7 +143,7 @@ def clear(body: Confirm, user: m.User = Depends(require("users.manage")), s: Ses
     s.execute(update(m.Payment).values(reverses_id=None))
     for table in (m.Allocation, m.Payment, m.WaiverApproval, m.Waiver, m.PeriodLine, m.Period,
                   m.MemberSubscription, m.MemberStatusEvent,
-                  m.AccessOverride, m.MemberCard):
+                  m.AccessOverride, m.MemberCard, m.Loan, m.FamilyMember, m.MemberLogin):
         s.execute(delete(table))
     n = s.execute(delete(m.Member)).rowcount
     audit(s, user.username, "system", 0, "clear_test_data", after={"members": n})

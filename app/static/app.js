@@ -38,6 +38,7 @@ function shell(inner, active = 'members') {
       ${can('members.edit') ? '<a href="#/new">Add member</a>' : ''}
       ${can('payments.receive') ? '<a href="#/collection">Collection</a>' : ''}
       ${can('members.view') ? '<a href="#/access">Access</a>' : ''}${can('events.manage') ? '<a href="#/events">Events</a>' : ''}
+      ${can('library.use') ? '<a href="#/library">Library</a>' : ''}${can('users.manage') ? '<a href="#/settings">Settings</a>' : ''}
       ${can('users.manage') ? `<a href="#/import" class="${active === 'import' ? 'on' : ''}">Import</a>` : ''}</nav>
     <span>${esc(me.full_name)} · ${esc(me.role.replace('_', ' '))}</span>
     <button id="out">Log out</button></header><main>${inner}</main>`;
@@ -156,7 +157,7 @@ async function payView(number) {
     if (!codes().length) { pv.textContent = 'Choose at least one subscription.'; return; }
     try {
       const r = await api(`/members/${encodeURIComponent(number)}/payment-preview?months=${months()}&codes=${codes().join(',')}`);
-      pv.innerHTML = r.periods.map(p => `<div class="row"><span>${esc(SUBNAME[p.subscription] || p.subscription)}: ${date(p.start)} to ${date(p.end)}</span><span>${bd(p.amount_due)}</span></div>`).join('')
+      pv.innerHTML = r.periods.map(p => `<div class="row"><span>${esc(m.subscriptions.find(x => x.code === p.subscription)?.name || SUBNAME[p.subscription] || p.subscription)}: ${date(p.start)} to ${date(p.end)}</span><span>${bd(p.amount_due)}</span></div>`).join('')
         + r.lines.map(l => `<div class="row mu"><span>${esc(l.name)}</span><span>${Number(l.amount).toFixed(3)}</span></div>`).join('')
         + `<div class="row mu"><span>VAT 10%</span><span>${Number(r.vat).toFixed(3)}</span></div>`
         + `<div class="row" style="font-size:18px;font-weight:700;color:var(--ink)"><span>Total</span><span>${bd(r.amount_due)}</span></div>`;
@@ -175,7 +176,7 @@ async function payView(number) {
         <div class="row"><span class="mu">Receipt</span><b>${esc(r.receipt_no)}</b></div>
         <div class="row"><span class="mu">Amount</span><b>${bd(r.amount)}</b></div>
         <div class="row"><span class="mu">Method</span><span>${esc(r.method)}</span></div>
-        ${Object.entries(r.paid_up_to).map(([k, v]) => `<div class="row"><span class="mu">${esc(SUBNAME[k] || k)} paid up to</span><span>${date(v)}</span></div>`).join('')}
+        ${Object.entries(r.paid_up_to).map(([k, v]) => `<div class="row"><span class="mu">${esc(m.subscriptions.find(x => x.code === k)?.name || SUBNAME[k] || k)} paid up to</span><span>${date(v)}</span></div>`).join('')}
         <p><button class="btn p" onclick="openReceipt('${esc(r.receipt_no)}')">View / print receipt</button> <a class="btn" href="#/member/${encodeURIComponent(number)}">Back to member</a></p></div>`);
     } catch (e) {
       go.disabled = false;
@@ -221,6 +222,8 @@ async function route() {
   if (page === 'collection' && can('payments.receive')) return collectionView(arg);
   if (page === 'access' && can('members.view')) return accessView();
   if (page === 'events' && can('events.manage')) return eventsView();
+  if (page === 'library' && can('library.use')) return libraryView();
+  if (page === 'settings' && can('users.manage')) return settingsView();
   if (page === 'details' && arg) return detailsView(decodeURIComponent(arg));
   if (page === 'new' && can('members.edit')) return detailsView(null);
   if (page === 'pay' && arg) return payView(decodeURIComponent(arg));
@@ -311,6 +314,34 @@ async function fullMember(number) {
     box.querySelector('#cq').onclick = async () => {
       const res = await fetch(url + '/card.svg', {headers: {Authorization: 'Bearer ' + sessionStorage.getItem('t')}});
       if (res.ok) box.querySelector('#ci').innerHTML = '<div style="max-width:220px;background:#fff">' + (await res.text()).replace('<svg ', '<svg viewBox="0 0 264 264" style="width:100%;height:auto" ') + '</div>';
+    };
+  }
+  if (can('members.edit')) {
+    const types = await api('/settings/subscriptions');
+    box.insertAdjacentHTML('beforeend', `<section class="card" style="margin-top:12px"><h2>Add subscription</h2><label class="f">Subscription<select id="ns">${types.map(t => `<option value="${esc(t.code)}">${esc(t.name)}</option>`).join('')}</select></label>
+      <label class="f">For (empty means the member)<input id="np" list="fam"></label><datalist id="fam">${[d.spouse, ...(d.children || '').split(',')].filter(Boolean).map(n => `<option value="${esc(n.trim())}">`).join('')}</datalist>
+      <label class="f">Start date<input id="nd" type="date"></label><div id="ne"></div><button class="btn p" id="nb">Add</button></section>`);
+    box.querySelector('#nb').onclick = async () => {
+      try { await api(url + '/subscriptions', {method: 'POST', body: {subscription: box.querySelector('#ns').value, start: box.querySelector('#nd').value, person: box.querySelector('#np').value.trim()}}); route(); }
+      catch (e) { showError(box.querySelector('#ne'), e); }
+    };
+  }
+  const people = await api(url + '/family');
+  box.insertAdjacentHTML('beforeend', `<section class="card" style="margin-top:12px"><h2>Family cards</h2>
+    ${people.map(p => `<div style="padding:4px 0">${esc(p.name)} · ${esc(p.relation)} · ${esc(p.date_of_birth || '')} · ${p.ok ? (p.exception_reason ? 'Exception: ' + esc(p.exception_reason) : 'Active') : esc(p.note)} ${can('members.edit') ? `<button class="btn rm" data-id="${p.id}">Remove</button>` : ''}</div>`).join('') || 'No family added'}
+    ${can('members.edit') ? `<label class="f">Relation<select id="fr"><option value="spouse">Spouse</option><option value="child">Child</option></select></label><label class="f">Name<input id="fn"></label><label class="f">Date of birth<input id="fd" type="date"></label>
+    <label class="f">Exception reason (child 18 or over)<input id="fx"></label><div id="fe"></div><button class="btn p" id="fa">Add</button> <button class="btn" id="fc">Open cards</button>` : ''}</section>`);
+  if (can('members.edit')) {
+    const run = async fn => { try { await fn(); route(); } catch (e) { showError(box.querySelector('#fe'), e); } };
+    box.querySelector('#fa').onclick = () => run(() => api(url + '/family', {method: 'POST', body: {relation: jf('fr'), name: jf('fn'), date_of_birth: jf('fd') || null, exception_reason: jf('fx') || null}}));
+    box.querySelectorAll('.rm').forEach(x => { x.onclick = () => run(() => api(`/family/${x.dataset.id}/remove`, {method: 'POST'})); });
+    box.querySelector('#fc').onclick = async () => { location.href = (await api(url + '/cards-link')).url; };
+  }
+  if (can('members.edit')) {
+    box.insertAdjacentHTML('beforeend', '<section class="card" style="margin-top:12px"><h2>Member login</h2><div class="mu">Member page: /static/me.html</div><button class="btn" id="lc">Give login code</button><div id="lo"></div></section>');
+    box.querySelector('#lc').onclick = async () => {
+      try { const r = await api(url + '/login-code', {method: 'POST'}); box.querySelector('#lo').innerHTML = `<p>Email ${esc(r.email)} · Code <b>${esc(r.code)}</b> (10 minutes)</p>`; }
+      catch (e) { showError(box.querySelector('#lo'), e); }
     };
   }
   const b = box.querySelector('#sb');
@@ -438,6 +469,49 @@ async function eventsView() {
     if (all) all.onclick = () => post(`/events/${box.dataset.e}/issue-all`);
   });
   document.querySelectorAll('[data-p]').forEach(b => { b.onclick = () => post('/passes/' + b.dataset.p); });
+}
+
+async function libraryView() {
+  shell(`<div><h1>Library</h1></div><div id="xe"></div>
+    <section class="card"><h2>Issue / return</h2><input id="bm" placeholder="Member number or card QR" aria-label="Member"><input id="bc" placeholder="Book barcode" aria-label="Barcode">
+      <button class="btn p" data-a="issue">Issue</button> <button class="btn" data-a="return">Return</button></section>
+    <section class="card"><h2>Books</h2><input id="bq" placeholder="Search name, author, number" aria-label="Search"><div id="bl"></div></section>
+    <section class="card"><h2>Add a book</h2><input id="an" placeholder="Name" aria-label="Name"><input id="aa" placeholder="Author" aria-label="Author"><input id="ab" placeholder="Book No" aria-label="Book number"><button class="btn" id="as">Add</button></section>
+    ${can('users.manage') ? '<section class="card"><h2>Import books (Excel)</h2><input type="file" id="bf" accept=".xlsx"><button class="btn" id="bi">Import</button></section>' : ''}`, 'library');
+  const say = t => { document.getElementById('xe').innerHTML = `<div class="msg ok">${esc(t)}</div>`; };
+  const fail = e => showError(document.getElementById('xe'), e);
+  const search = async () => {
+    const list = await api('/library/books?q=' + encodeURIComponent(jf('bq')));
+    document.getElementById('bl').innerHTML = list.map(b => `<div style="padding:6px 0">${esc(b.name)} · ${esc(b.author || '')} · ${esc(b.book_no || '')} · ${esc(b.barcode)} · <b>${b.issued ? 'Issued' : 'Available'}</b>${b.borrower ? ` to ${esc(b.borrower)} since ${esc(b.since)}` : ''}</div>`).join('') || 'No books';
+  };
+  document.getElementById('bq').onchange = search;
+  document.querySelectorAll('[data-a]').forEach(btn => { btn.onclick = async () => {
+    try { const r = await api('/library/' + btn.dataset.a, {method: 'POST', body: {barcode: jf('bc'), member: jf('bm')}}); say(`${btn.dataset.a === 'issue' ? 'Issued' : 'Returned'}: ${r.name}`); document.getElementById('bc').value = ''; await search(); }
+    catch (e) { fail(e); }
+  }; });
+  document.getElementById('as').onclick = async () => {
+    try { const r = await api('/library/books', {method: 'POST', body: {name: jf('an'), author: jf('aa') || null, book_no: jf('ab') || null}}); say('Added with barcode ' + r.barcode); await search(); }
+    catch (e) { fail(e); }
+  };
+  if (can('users.manage')) document.getElementById('bi').onclick = async () => {
+    const form = new FormData();
+    form.append('file', document.getElementById('bf').files[0] || '');
+    const res = await fetch('/library/import', {method: 'POST', headers: {Authorization: 'Bearer ' + sessionStorage.getItem('t')}, body: form});
+    if (!res.ok) return fail(new Error('Import failed. Choose the books .xlsx file.'));
+    const r = await res.json();
+    say(`${r.added} books added, ${r.skipped} skipped`);
+    await search();
+  };
+  await search();
+}
+
+async function settingsView() {
+  const types = await api('/settings/subscriptions');
+  shell(`<div><h1>Subscription settings</h1><div class="mu">Monthly rates before 10% VAT.</div></div><div id="xe"></div>
+    ${types.map(t => `<section class="card"><h2>${esc(t.name)}</h2>${t.charges.map(c => `<div>${esc(c.name)}: ${c.rates.map(r => `BD ${r.rate} from ${esc(r.from)}`).join(', ')}</div>`).join('')}</section>`).join('')}
+    <section class="card"><h2>Change a rate or add a subscription</h2><label class="f">Subscription<input id="rs" list="subs"></label><datalist id="subs">${types.map(t => `<option value="${esc(t.name)}">`).join('')}</datalist>
+    <label class="f">Charge name<input id="rc"></label><label class="f">Monthly rate (BD)<input id="rr" type="number" step="0.001" min="0"></label><label class="f">From date<input id="rf" type="date"></label><button class="btn p" id="rb">Save</button></section>`, 'settings');
+  document.getElementById('rb').onclick = () => act(() => api('/settings/rates', {method: 'POST', body: {subscription: jf('rs'), charge: jf('rc'), monthly_rate: jf('rr'), valid_from: jf('rf')}}), settingsView);
 }
 
 window.addEventListener('hashchange', route);

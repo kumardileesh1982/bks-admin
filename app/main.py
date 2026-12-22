@@ -14,6 +14,9 @@ from . import models as m
 from .api_access import router as access_router
 from .api_admin import router as admin_router
 from .api_details import router as details_router
+from .api_family import router as family_router
+from .api_library import router as library_router
+from .api_me import router as me_router
 from .api_members import router as members_router
 from .api_receipts import router as receipts_router
 from .api_tools import router as tools_router
@@ -60,6 +63,9 @@ app.include_router(details_router)
 app.include_router(tools_router)
 app.include_router(receipts_router)
 app.include_router(access_router)
+app.include_router(library_router)
+app.include_router(family_router)
+app.include_router(me_router)
 STATIC = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
