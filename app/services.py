@@ -1,7 +1,7 @@
 """Business rules on top of the database. Every change is written to the audit log."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -67,7 +67,7 @@ def _new_period(s: Session, sub: m.MemberSubscription) -> m.Period:
     end = add_one_month(start, sub.anchor_day)
     lines = [m.PeriodLine(charge_name=c.name, amount=money(_rate_on(c, start))) for c in sub.type.charges]
     untaxed = money(sum((l.amount for l in lines), ZERO))
-    p = m.Period(subscription=sub, start_date=start, end_date=end, vat=money(untaxed * VAT_RATE), lines=lines)
+    p = m.Period(subscription=sub, start_date=start, end_date=end - timedelta(days=1), vat=money(untaxed * VAT_RATE), lines=lines)
     s.add(p)
     sub.next_start = end
     s.flush()
@@ -75,8 +75,8 @@ def _new_period(s: Session, sub: m.MemberSubscription) -> m.Period:
 
 
 def accrue(s: Session, sub: m.MemberSubscription, as_of: date):
-    """Create every period that has ended by as_of. Safe to call again and again."""
-    while add_one_month(sub.next_start, sub.anchor_day) <= as_of:
+    """Create every period that has started by as_of. Safe to call again and again."""
+    while sub.next_start <= as_of:
         _new_period(s, sub)
 
 
@@ -91,14 +91,14 @@ def ensure_unpaid_periods(s: Session, sub: m.MemberSubscription, n: int):
 
 def paid_up_to(sub: m.MemberSubscription) -> date:
     unpaid = unpaid_periods(sub)
-    return unpaid[0].start_date if unpaid else sub.next_start
+    return (unpaid[0].start_date if unpaid else sub.next_start) - timedelta(days=1)
 
 
 def outstanding(s: Session, member: m.Member, as_of: date) -> dict:
     by_sub: dict[str, Decimal] = {}
     for sub in member.subscriptions:
         accrue(s, sub, as_of)
-        by_sub[sub.type.code] = money(sum((balance(p) for p in sub.periods if p.end_date <= as_of), ZERO))
+        by_sub[sub.type.code] = money(sum((balance(p) for p in sub.periods if p.start_date <= as_of), ZERO))
     return {"total": money(sum(by_sub.values(), ZERO)), "by_subscription": by_sub}
 
 

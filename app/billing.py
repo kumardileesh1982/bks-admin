@@ -2,7 +2,8 @@
 
 Rules (agreed in the proposal):
 - A subscription is paid in monthly periods. Each period has a start date and an
-  end date. The end date is the day the next period starts, and it is also the due date.
+  end date. The end date is the last day covered; the next period starts the day after.
+  A period is due from its start date.
 - The first period starts from the subscription's Paid Up To date, or from the
   Date Joined if there is none.
 - Month ends are clamped (31 Jan -> 28 Feb) but the original day comes back later
@@ -15,7 +16,7 @@ from __future__ import annotations
 
 import calendar
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 ZERO = Decimal("0.000")
@@ -46,7 +47,7 @@ def add_one_month(d: date, anchor_day: int) -> date:
 @dataclass
 class Period:
     start: date
-    end: date  # also the due date
+    end: date  # last day covered
     lines: list[tuple[str, Decimal]]
     vat: Decimal = ZERO
 
@@ -60,7 +61,7 @@ class Period:
 
     @property
     def due_date(self) -> date:
-        return self.end
+        return self.start
 
 
 def build_periods(
@@ -77,7 +78,7 @@ def build_periods(
         nxt = add_one_month(cursor, anchor)
         lines = [(name, money(rate)) for name, rate in charges]
         untaxed = money(sum((a for _, a in lines), ZERO))
-        periods.append(Period(cursor, nxt, lines, money(untaxed * vat_rate)))
+        periods.append(Period(cursor, nxt - timedelta(days=1), lines, money(untaxed * vat_rate)))
         cursor = nxt
     return periods
 
@@ -114,5 +115,5 @@ def allocate_payment(states: list[PeriodState], amount: Decimal) -> Decimal:
 
 
 def outstanding(states: list[PeriodState], as_of: date) -> Decimal:
-    """Amount due on `as_of`: periods whose end date has been reached and are not paid or waived."""
+    """Amount due on `as_of`: periods that have started and are not paid or waived."""
     return money(sum((s.balance for s in states if s.period.due_date <= as_of), ZERO))
