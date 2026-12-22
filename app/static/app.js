@@ -42,6 +42,8 @@ function shell(inner, active = 'members') {
       ${can('users.manage') ? `<a href="#/import" class="${active === 'import' ? 'on' : ''}">Import</a>` : ''}</nav>
     <span>${esc(me.full_name)} · ${esc(me.role.replace('_', ' '))}</span>
     <button id="out">Log out</button></header><main>${inner}</main>`;
+  const page = location.hash.split('/')[1] || '';
+  root.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href').split('/')[1] === (['member', 'pay', 'details'].includes(page) ? '' : page)));
   document.getElementById('out').onclick = () => { sessionStorage.removeItem('t'); me = null; go('#/login'); };
 }
 
@@ -222,7 +224,7 @@ async function route() {
   if (page === 'collection' && can('payments.receive')) return collectionView(arg);
   if (page === 'access' && can('members.view')) return accessView();
   if (page === 'events' && can('events.manage')) return eventsView();
-  if (page === 'library' && can('library.use')) return libraryView();
+  if (page === 'library' && can('library.use')) return libraryView(arg);
   if (page === 'settings' && can('users.manage')) return settingsView();
   if (page === 'details' && arg) return detailsView(decodeURIComponent(arg));
   if (page === 'new' && can('members.edit')) return detailsView(null);
@@ -344,10 +346,70 @@ async function fullMember(number) {
       catch (e) { showError(box.querySelector('#lo'), e); }
     };
   }
+  const pics = await api(url + '/photos');
+  const slots = [['member', 'Member'], ['associate', 'Associate member'], ...people.map(p => ['f' + p.id, p.name])];
+  box.insertAdjacentHTML('afterbegin', `<section class="card" style="margin-top:12px"><h2>Photos</h2><div id="ph"></div><div style="display:flex;flex-wrap:wrap;gap:16px">
+    ${slots.map(([k, n]) => `<div style="width:150px">${pics[k] ? `<img src="${pics[k]}" alt="" style="width:150px;border-radius:8px">` : '<div class="mu">No photo</div>'}<div>${esc(n)}</div>${can('members.edit') ? `<input type="file" accept="image/*" data-slot="${k}" style="width:150px" aria-label="Photo of ${esc(n)}">` : ''}</div>`).join('')}</div></section>`);
+  box.querySelectorAll('[data-slot]').forEach(input => { input.onchange = async () => {
+    try {
+      await api(`${url}/photos/${input.dataset.slot}`, {method: 'PUT', body: {image: await shrink(input.files[0])}});
+      route();
+    } catch (e) { showError(box.querySelector('#ph'), e); }
+  }; });
   const b = box.querySelector('#sb');
   if (b) b.onclick = async () => {
     try { await api(url + '/status', {method: 'POST', body: {status: box.querySelector('#st').value, reason: box.querySelector('#why').value.trim()}}); route(); }
     catch (e) { showError(box.querySelector('#se'), e); }
+  };
+}
+
+async function shrink(file) {
+  const pic = await createImageBitmap(file);
+  const scale = Math.min(1, 600 / Math.max(pic.width, pic.height));
+  const canvas = Object.assign(document.createElement('canvas'), {width: Math.round(pic.width * scale), height: Math.round(pic.height * scale)});
+  canvas.getContext('2d').drawImage(pic, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+}
+
+function bulkPhotos(card) {
+  const box = document.createElement('div');
+  box.innerHTML = `<section class="card" style="margin-top:12px"><h2>Bulk photo upload</h2>
+    <div class="mu">Name each file by member number, CPR or old number, for example 10245.jpg. For the associate member use 10245_associate.jpg.</div>
+    <input type="file" id="bpf" accept="image/*" multiple aria-label="Photos"><br><label><input type="checkbox" id="bpr"> Replace photos already saved</label><br>
+    <button class="btn" id="bpc">Check files</button> <button class="btn p" id="bpu" hidden>Upload</button><div id="bpo"></div></section>`;
+  card.parentElement.appendChild(box);
+  const el = id => box.querySelector('#' + id);
+  let todo = [];
+  el('bpf').onchange = () => { el('bpu').hidden = true; };
+  el('bpr').onchange = el('bpf').onchange;
+  el('bpc').onclick = async () => {
+    try {
+      const files = [...el('bpf').files];
+      const found = await api('/photos/match', {method: 'POST', body: {names: files.map(f => f.name)}});
+      const seen = new Set(), problems = [];
+      todo = [];
+      let kept = 0;
+      found.forEach((x, i) => {
+        const key = x.member_number + x.slot;
+        if (x.problem || seen.has(key)) problems.push(`${x.file}: ${x.problem || 'second photo for the same member'}`);
+        else if (x.exists && !el('bpr').checked) kept++;
+        else { seen.add(key); todo.push({...x, data: files[i]}); }
+      });
+      el('bpo').innerHTML = `<p><b>${todo.length} ready</b>, ${kept} already saved, ${problems.length} not matched</p>`
+        + problems.map(p => `<div class="mu">${esc(p)}</div>`).join('')
+        + todo.slice(0, 20).map(x => `<div>${esc(x.file)} → ${esc(x.member_number)} ${esc(x.name)}</div>`).join('');
+      el('bpu').hidden = !todo.length;
+    } catch (e) { showError(el('bpo'), e); }
+  };
+  el('bpu').onclick = async () => {
+    el('bpu').hidden = true;
+    const failed = [];
+    for (const [i, x] of todo.entries()) {
+      el('bpo').textContent = `Uploading ${i + 1} of ${todo.length}. Keep this page open.`;
+      try { await api(`/members/${encodeURIComponent(x.member_number)}/photos/${x.slot}`, {method: 'PUT', body: {image: await shrink(x.data)}}); }
+      catch (e) { failed.push(`${x.file}: ${e.message}`); }
+    }
+    el('bpo').innerHTML = `<p><b>${todo.length - failed.length} photos saved</b></p>` + failed.map(p => `<div class="msg er">${esc(p)}</div>`).join('');
   };
 }
 
@@ -363,6 +425,7 @@ async function dataTools() {
     <label class="f">Type DELETE TEST DATA to remove all members, dues and payments<input id="ct"></label><button class="btn" id="cb">Clear test data</button>
     <label class="f">Type GO LIVE to switch off clearing forever<input id="gt"></label><button class="btn" id="gb">Go live</button><div id="tr"></div></section>`}`;
   card.parentElement.appendChild(box);
+  bulkPhotos(card);
   const el = id => box.querySelector('#' + id);
   const auth = {Authorization: 'Bearer ' + sessionStorage.getItem('t')};
   el('dl').onclick = async () => {
@@ -437,7 +500,7 @@ async function accessView() {
     if (e.key !== 'Enter' || !qc.value.trim()) return;
     try {
       const x = await api('/access/check', {method: 'POST', body: {code: qc.value.trim()}});
-      document.getElementById('qr').innerHTML = `<div class="msg ${x.allowed ? 'ok' : 'er'}"><b>${x.allowed ? 'ALLOWED' : 'REFUSED'}</b> ${esc(x.who)} · ${esc(x.reason)}</div>`;
+      document.getElementById('qr').innerHTML = `<div class="msg ${x.allowed ? 'ok' : 'er'}">${x.photo ? `<img src="${x.photo}" alt="" style="width:160px;display:block">` : ''}<b>${x.allowed ? 'ALLOWED' : 'REFUSED'}</b> ${esc(x.who)} · ${esc(x.reason)}</div>`;
       qc.value = '';
     } catch (err) { showError(document.getElementById('xe'), err); }
   };
@@ -471,38 +534,95 @@ async function eventsView() {
   document.querySelectorAll('[data-p]').forEach(b => { b.onclick = () => post('/passes/' + b.dataset.p); });
 }
 
-async function libraryView() {
-  shell(`<div><h1>Library</h1></div><div id="xe"></div>
-    <section class="card"><h2>Issue / return</h2><input id="bm" placeholder="Member number or card QR" aria-label="Member"><input id="bc" placeholder="Book barcode" aria-label="Barcode">
-      <button class="btn p" data-a="issue">Issue</button> <button class="btn" data-a="return">Return</button></section>
-    <section class="card"><h2>Books</h2><input id="bq" placeholder="Search name, author, number" aria-label="Search"><div id="bl"></div></section>
-    <section class="card"><h2>Add a book</h2><input id="an" placeholder="Name" aria-label="Name"><input id="aa" placeholder="Author" aria-label="Author"><input id="ab" placeholder="Book No" aria-label="Book number"><button class="btn" id="as">Add</button></section>
-    ${can('users.manage') ? '<section class="card"><h2>Import books (Excel)</h2><input type="file" id="bf" accept=".xlsx"><button class="btn" id="bi">Import</button></section>' : ''}`, 'library');
-  const say = t => { document.getElementById('xe').innerHTML = `<div class="msg ok">${esc(t)}</div>`; };
-  const fail = e => showError(document.getElementById('xe'), e);
-  const search = async () => {
+async function libraryView(screen) {
+  const guestMaker = can('library.guest_create');
+  const head = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><h1 style="flex:1">Library desk</h1><a class="btn" href="#/library/labels">Barcode labels</a><a class="btn" href="#/library/add">Add book</a>${screen ? '<a class="btn" href="#/library">Back to desk</a>' : ''}</div><div id="xe"></div>`;
+  const el = id => document.getElementById(id);
+  const say = t => { el('xe').innerHTML = `<div class="msg ok">${esc(t)}</div>`; };
+  const tryIt = async fn => { try { el('xe').innerHTML = ''; await fn(); } catch (e) { showError(el('xe'), e); } };
+  const post = (p, body) => api(p, {method: 'POST', body});
+  const field = (id, label, type = 'text') => `<label class="f">${label}<input id="${id}" type="${type}"></label>`;
+
+  if (screen === 'add') {
+    shell(head + `<section class="card" style="max-width:560px"><h2>Add book</h2><div class="mu">A barcode is created for every copy.</div>${field('t', 'Title')}${field('au', 'Author')}${field('ca', 'Category')}${field('pu', 'Publisher')}${field('no', 'Book number (the one used today)')}${field('cp', 'Number of copies', 'number')}<button class="btn p" id="as">Add book</button></section>`, 'library');
+    el('cp').value = 1;
+    el('as').onclick = () => tryIt(async () => {
+      const r = await post('/library/books', {name: jf('t'), author: jf('au') || null, category: jf('ca') || null, publisher: jf('pu') || null, book_no: jf('no') || null, copies: Number(jf('cp'))});
+      say('Added: ' + r.barcodes.join(', '));
+    });
+    return;
+  }
+  if (screen === 'labels') {
+    shell(head + `<style>.lab{display:grid;grid-template-columns:repeat(5,38.1mm);grid-auto-rows:21.2mm;font:7px Arial;color:#000;background:#fff;text-align:center;overflow-x:auto}.lab div{overflow:hidden;padding:1mm;white-space:nowrap;break-inside:avoid}.lab img{width:100%;height:11mm}
+      @media print{body *{visibility:hidden}.lab,.lab *{visibility:visible}.lab{position:absolute;left:0;top:0}@page{size:A4;margin:10mm 7mm}}</style>
+      <section class="card"><h2>Barcode labels</h2><div id="lc" class="mu"></div><input id="lq" placeholder="Reprint: barcode or book number" aria-label="Reprint"><button class="btn p" id="pr">Print A4 sheets</button> <button class="btn" id="md">Mark as printed</button></section><div class="lab" id="lab"></div>`, 'library');
+    let list = [];
+    const load = () => tryIt(async () => {
+      list = await api('/library/labels?q=' + encodeURIComponent(jf('lq')));
+      el('lc').textContent = `${list.length} labels, 65 on each A4 page. Print at 100% size.`;
+      el('lab').innerHTML = list.map(b => `<div>${esc(b.name)}<img src="${b.image}" alt="">${esc(b.barcode)} · ${esc(b.book_no || '')}</div>`).join('');
+    });
+    el('lq').onchange = load;
+    el('pr').onclick = () => print();
+    el('md').onclick = () => tryIt(async () => { await post('/library/labels/printed', {barcodes: list.map(b => b.barcode)}); await load(); });
+    await load();
+    return;
+  }
+
+  shell(head + `<div class="grid"><section class="card"><h2>Issue books</h2><label><input type="radio" name="bt" value="" checked> Member</label> <label><input type="radio" name="bt" value="1"> Guest</label>
+      <label class="f">Member number, old number, mobile or card QR (guest: mobile or ID)<input id="who"></label><div id="info"></div></section>
+    <div><section class="card"><h2>Return a book</h2>${field('rk', 'Book number or barcode')}<button class="btn p" id="rb">Return book</button></section>
+    <section class="card" style="margin-top:12px"><h2>Overdue books</h2><div id="od"></div></section></div></div>
+    ${guestMaker ? `<section class="card" style="margin-top:12px"><h2>Guest library membership</h2><div class="mu">For people who are not members. BD 25.000 deposit, refunded when it ends.</div>${field('gn', 'Name')}${field('gm', 'Mobile')}${field('gi', 'CPR or ID number')}<button class="btn p" id="ga">Take deposit and add guest</button></section>` : ''}
+    <section class="card" style="margin-top:12px"><h2>Find a book</h2><input id="bq" placeholder="Title, author or number" aria-label="Search"><div id="bl"></div></section>
+    ${can('users.manage') ? '<section class="card" style="margin-top:12px"><h2>Import books (Excel)</h2><input type="file" id="bf" accept=".xlsx"><button class="btn" id="bi">Import</button></section>' : ''}`, 'library');
+  let person = null, basket = [];
+  const late = async () => {
+    const list = await api('/library/overdue');
+    el('od').innerHTML = list.map(x => `<div style="padding:4px 0"><b>${esc(x.name)}</b> · ${x.days} days<div class="mu">${esc(x.who)} · due ${date(x.due)}</div></div>`).join('') || 'None';
+  };
+  const draw = () => {
+    const p = person;
+    el('info').innerHTML = `${p.photo ? `<img src="${p.photo}" alt="" style="width:80px;border-radius:8px">` : ''}<p><b>${esc(p.name)}</b> ${esc(p.old_number || '')} ${esc(p.mobile || '')} · ${esc(p.status)}</p><p>Books held ${p.held} of ${p.limit}<br>Issued ${date(p.today)}<br><b>Due date ${date(p.due)}</b></p>
+      ${p.books.map(b => `<div class="mu">${esc(b.name)} · due ${date(b.due)}</div>`).join('')}${field('bk', 'Book number or barcode')}
+      ${basket.map((b, i) => `<div style="padding:4px 0">${esc(b.name)} · ${esc(b.barcode)} <button class="btn" data-i="${i}">Remove</button></div>`).join('')}
+      <button class="btn p" id="ib">Issue books</button> <button class="btn" id="lh">Lending history</button> ${p.guest && guestMaker ? '<button class="btn" id="ge">End guest and refund</button>' : ''}<div id="hi"></div>`;
+    el('info').querySelectorAll('[data-i]').forEach(x => { x.onclick = () => { basket.splice(x.dataset.i, 1); draw(); }; });
+    el('bk').onchange = () => tryIt(async () => {
+      const b = await api('/library/find?key=' + encodeURIComponent(jf('bk')));
+      if (!basket.some(x => x.barcode === b.barcode)) basket.push(b);
+      draw(); el('bk').focus();
+    });
+    el('ib').onclick = () => tryIt(async () => {
+      const r = await post('/library/issue', {id: p.id, guest: p.guest, barcodes: basket.map(b => b.barcode)});
+      await look(); say('Issued. Due ' + date(r.due));
+    });
+    el('lh').onclick = () => tryIt(async () => {
+      const h = await api(`/library/history?id=${p.id}&guest=${p.guest}`);
+      el('hi').innerHTML = h.map(x => `<div class="mu">${esc(x.name)} · ${date(x.issued)} to ${x.returned ? date(x.returned) : 'not returned'}</div>`).join('') || 'No history';
+    });
+    if (el('ge')) el('ge').onclick = () => tryIt(async () => { const r = await post(`/library/guests/${p.id}/end`); el('info').innerHTML = ''; say(`Guest ended. Refund BD ${r.refund}`); });
+  };
+  const look = async () => {
+    person = await api(`/library/borrower?q=${encodeURIComponent(jf('who'))}&guest=${!!document.querySelector('[name=bt]:checked').value}`);
+    basket = []; draw();
+  };
+  el('who').onchange = () => { el('info').innerHTML = ''; tryIt(look); };
+  el('rb').onclick = () => tryIt(async () => { const r = await post('/library/return', {key: jf('rk')}); el('rk').value = ''; await late(); say('Returned: ' + r.name); });
+  if (guestMaker) el('ga').onclick = () => tryIt(async () => { const r = await post('/library/guests', {name: jf('gn'), mobile: jf('gm'), id_number: jf('gi')}); say(`Guest added. Deposit taken BD ${r.deposit}`); });
+  el('bq').onchange = () => tryIt(async () => {
     const list = await api('/library/books?q=' + encodeURIComponent(jf('bq')));
-    document.getElementById('bl').innerHTML = list.map(b => `<div style="padding:6px 0">${esc(b.name)} · ${esc(b.author || '')} · ${esc(b.book_no || '')} · ${esc(b.barcode)} · <b>${b.issued ? 'Issued' : 'Available'}</b>${b.borrower ? ` to ${esc(b.borrower)} since ${esc(b.since)}` : ''}</div>`).join('') || 'No books';
-  };
-  document.getElementById('bq').onchange = search;
-  document.querySelectorAll('[data-a]').forEach(btn => { btn.onclick = async () => {
-    try { const r = await api('/library/' + btn.dataset.a, {method: 'POST', body: {barcode: jf('bc'), member: jf('bm')}}); say(`${btn.dataset.a === 'issue' ? 'Issued' : 'Returned'}: ${r.name}`); document.getElementById('bc').value = ''; await search(); }
-    catch (e) { fail(e); }
-  }; });
-  document.getElementById('as').onclick = async () => {
-    try { const r = await api('/library/books', {method: 'POST', body: {name: jf('an'), author: jf('aa') || null, book_no: jf('ab') || null}}); say('Added with barcode ' + r.barcode); await search(); }
-    catch (e) { fail(e); }
-  };
-  if (can('users.manage')) document.getElementById('bi').onclick = async () => {
+    el('bl').innerHTML = list.map(b => `<div style="padding:4px 0">${esc(b.name)} · ${esc(b.author || '')} · ${esc(b.book_no || '')} · ${esc(b.barcode)} · <b>${b.issued ? 'Issued' : 'Available'}</b></div>`).join('') || 'No books';
+  });
+  if (can('users.manage')) el('bi').onclick = () => tryIt(async () => {
     const form = new FormData();
-    form.append('file', document.getElementById('bf').files[0] || '');
+    form.append('file', el('bf').files[0] || '');
     const res = await fetch('/library/import', {method: 'POST', headers: {Authorization: 'Bearer ' + sessionStorage.getItem('t')}, body: form});
-    if (!res.ok) return fail(new Error('Import failed. Choose the books .xlsx file.'));
+    if (!res.ok) throw new Error('Import failed. Choose the books .xlsx file.');
     const r = await res.json();
     say(`${r.added} books added, ${r.skipped} skipped`);
-    await search();
-  };
-  await search();
+  });
+  await tryIt(late);
 }
 
 async function settingsView() {

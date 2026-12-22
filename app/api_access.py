@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from . import models as m
 from .api_family import card_allowed
+from .api_photos import data_url
 from .api_members import get_member, today
 from .auth import require
 from .deps import get_db
@@ -104,15 +105,17 @@ def check(body: Code, user: m.User = Depends(require("members.view")), s: Sessio
     card_ = s.scalar(select(m.MemberCard).where(m.MemberCard.code == code))
     p = s.scalar(select(m.EventPass).where(m.EventPass.code == code).with_for_update())
     fam = s.scalar(select(m.FamilyMember).where(m.FamilyMember.code == code))
-    who, ok, reason = "Unknown", False, "QR not recognised"
+    who, ok, reason, photo = "Unknown", False, "QR not recognised", None
     if fam:
         member = s.get(m.Member, fam.member_id)
+        photo = data_url(s, member.id, f"f{fam.id}")
         ok, reason = card_allowed(fam)
         if ok:  # family entry also follows the member's status and dues
             ok, reason = decide(s, member)
         who = f"{fam.name} ({fam.relation} of {member.member_number})"[:200]
     elif card_:
         member = s.get(m.Member, card_.member_id)
+        photo = data_url(s, member.id, "member")
         who, (ok, reason) = f"{member.member_number} {member.name}"[:200], decide(s, member)
     elif p:
         event = s.get(m.Event, p.event_id)
@@ -127,7 +130,7 @@ def check(body: Code, user: m.User = Depends(require("members.view")), s: Sessio
             ok, reason, p.used = True, f"{event.name}: {p.persons} person(s)"[:100], True
     s.add(m.AccessLog(who=who, allowed=ok, reason=reason))
     s.commit()
-    return {"who": who, "allowed": ok, "reason": reason}
+    return {"who": who, "allowed": ok, "reason": reason, "photo": photo}
 
 
 class NewEvent(BaseModel):

@@ -143,7 +143,7 @@ def clear(body: Confirm, user: m.User = Depends(require("users.manage")), s: Ses
     s.execute(update(m.Payment).values(reverses_id=None))
     for table in (m.Allocation, m.Payment, m.WaiverApproval, m.Waiver, m.PeriodLine, m.Period,
                   m.MemberSubscription, m.MemberStatusEvent,
-                  m.AccessOverride, m.MemberCard, m.Loan, m.FamilyMember, m.MemberLogin):
+                  m.AccessOverride, m.MemberCard, m.Loan, m.LibraryGuest, m.FamilyMember, m.MemberLogin, m.Photo):
         s.execute(delete(table))
     n = s.execute(delete(m.Member)).rowcount
     audit(s, user.username, "system", 0, "clear_test_data", after={"members": n})

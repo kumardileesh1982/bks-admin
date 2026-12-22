@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy import LargeBinary, JSON, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -258,13 +258,15 @@ class Book(Base):
     category: Mapped[str | None] = mapped_column(String(100))
     publisher: Mapped[str | None] = mapped_column(String(200))
     issued: Mapped[bool] = mapped_column(Boolean, default=False)
+    labelled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
 
 
 class Loan(Base):
     __tablename__ = "loans"
     id: Mapped[int] = mapped_column(primary_key=True)
     book_id: Mapped[int] = mapped_column(ForeignKey("books.id"))
-    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
+    member_id: Mapped[int | None] = mapped_column(ForeignKey("members.id"))
+    guest_id: Mapped[int | None] = mapped_column(ForeignKey("library_guests.id"))
     issued_on: Mapped[date] = mapped_column(Date)
     returned_on: Mapped[date | None] = mapped_column(Date)
 
@@ -289,3 +291,21 @@ class MemberLogin(Base):
     expires: Mapped[int] = mapped_column(Integer)  # unix seconds
     sent_at: Mapped[int] = mapped_column(Integer)
     tries: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class LibraryGuest(Base):
+    __tablename__ = "library_guests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    mobile: Mapped[str] = mapped_column(String(20))
+    id_number: Mapped[str] = mapped_column(String(30))
+    deposit: Mapped[Decimal] = mapped_column(Money)
+    joined_on: Mapped[date] = mapped_column(Date)
+    refunded_on: Mapped[date | None] = mapped_column(Date)
+
+
+class Photo(Base):
+    __tablename__ = "photos"
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), primary_key=True)
+    slot: Mapped[str] = mapped_column(String(20), primary_key=True)  # member, associate or f<family id>
+    data: Mapped[bytes] = mapped_column(LargeBinary)

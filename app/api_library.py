@@ -1,9 +1,12 @@
 """Library books (import, search, issue, return) and subscription settings."""
+import base64
 import re
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO
 
+from barcode import Code128
+from barcode.writer import SVGWriter
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from openpyxl import load_workbook
 from pydantic import BaseModel, Field
@@ -11,6 +14,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import models as m
+from .api_photos import data_url
 from .api_members import get_member, today
 from .auth import require
 from .deps import get_db
@@ -48,75 +52,208 @@ def import_books(file: UploadFile = File(...), user: m.User = Depends(require("u
     return {"added": added, "skipped": skipped}
 
 
+def _setting(s: Session, key: str, default: str) -> str:
+    row = s.get(m.Setting, key)
+    return row.value if row else default
+
+
+def _due(s: Session, issued_on: date) -> date:
+    return issued_on + timedelta(days=int(_setting(s, "library_days", "15")))
+
+
+def _open_loans(s: Session, *where):
+    return s.scalars(select(m.Loan).where(m.Loan.returned_on.is_(None), *where).order_by(m.Loan.issued_on)).all()
+
+
+def _who(s: Session, loan: m.Loan) -> str:
+    if loan.guest_id:
+        return "Guest " + s.get(m.LibraryGuest, loan.guest_id).name
+    x = s.get(m.Member, loan.member_id)
+    return f"{x.member_number} {x.name}"
+
+
+def _find_book(s: Session, key: str, issued: bool) -> m.Book:
+    key = key.strip()
+    found = s.scalar(select(m.Book).where(m.Book.barcode == key).with_for_update())
+    if found is None:
+        copies = s.scalars(select(m.Book).where(func.lower(m.Book.book_no) == key.lower()).with_for_update()).all()
+        matching = [b for b in copies if b.issued == issued]
+        if issued and len(matching) > 1:
+            raise HTTPException(409, "Several copies are out. Scan the barcode.")
+        found = next(iter(matching or copies), None)
+    if found is None:
+        raise HTTPException(404, f"Book not found: {key}")
+    if found.issued != issued:
+        raise HTTPException(409, f"{found.name}: " + ("not issued" if issued else "already issued"))
+    return found
+
+
+def _borrower(s: Session, q: str, guest: bool) -> dict:
+    q = q.strip()
+    if len(q) < 3:
+        raise HTTPException(422, "Enter at least 3 characters")
+    if guest:
+        found = s.scalars(select(m.LibraryGuest).where(m.LibraryGuest.refunded_on.is_(None),
+                          or_(m.LibraryGuest.mobile == q, m.LibraryGuest.id_number == q))).all()
+    else:
+        card = s.scalar(select(m.MemberCard).where(m.MemberCard.code == q))
+        found = [s.get(m.Member, card.member_id)] if card else s.scalars(select(m.Member).where(
+            or_(m.Member.member_number == q, m.Member.old_member_number == q, m.Member.mobile == q))).all()
+    if len(found) != 1:
+        raise HTTPException(404, "Not found" if not found else "More than one match. Use the member number.")
+    x = found[0]
+    loans = _open_loans(s, (m.Loan.guest_id if guest else m.Loan.member_id) == x.id)
+    return {"id": x.id, "guest": guest, "photo": None if guest else data_url(s, x.id, "member"), "name": x.name, "mobile": x.mobile,
+            "old_number": None if guest else x.old_member_number, "status": "active" if guest else x.status,
+            "held": len(loans), "limit": int(_setting(s, "library_limit", "3")), "today": today(), "due": _due(s, today()),
+            "books": [{"name": s.get(m.Book, l.book_id).name, "due": _due(s, l.issued_on)} for l in loans]}
+
+
+@router.get("/library/borrower")
+def borrower(q: str, guest: bool = False, user: m.User = Depends(require("library.use")), s: Session = Depends(get_db)):
+    return _borrower(s, q, guest)
+
+
 @router.get("/library/books")
 def books(q: str = "", user: m.User = Depends(require("library.use")), s: Session = Depends(get_db)):
     like = f"%{q.strip()}%"
     found = s.scalars(select(m.Book).where(or_(m.Book.name.ilike(like), m.Book.author.ilike(like), m.Book.barcode.ilike(like),
                                                m.Book.book_no.ilike(like))).order_by(m.Book.name).limit(50)).all()
-    out = []
-    for b in found:
-        row = s.execute(select(m.Loan, m.Member).join(m.Member, m.Member.id == m.Loan.member_id)
-                        .where(m.Loan.book_id == b.id, m.Loan.returned_on.is_(None))).first()
-        out.append({"barcode": b.barcode, "book_no": b.book_no, "name": b.name, "author": b.author, "issued": b.issued,
-                    "borrower": f"{row[1].member_number} {row[1].name}" if row else None,
-                    "since": row[0].issued_on if row else None})
-    return out
+    return [{"barcode": b.barcode, "book_no": b.book_no, "name": b.name, "author": b.author, "issued": b.issued} for b in found]
+
+
+@router.get("/library/find")
+def find(key: str, user: m.User = Depends(require("library.use")), s: Session = Depends(get_db)):
+    b = _find_book(s, key, False)
+    return {"barcode": b.barcode, "book_no": b.book_no, "name": b.name}
+
+
+class Issue(BaseModel):
+    id: int
+    guest: bool = False
+    barcodes: list[str] = Field(min_length=1, max_length=20)
+
+
+@router.post("/library/issue")
+def issue(body: Issue, user: m.User = Depends(require("library.use")), s: Session = Depends(get_db)):
+    x = s.get(m.LibraryGuest if body.guest else m.Member, body.id)
+    if x is None or (body.guest and x.refunded_on) or (not body.guest and x.status != "active"):
+        raise HTTPException(409, "This borrower cannot take books")
+    column = m.Loan.guest_id if body.guest else m.Loan.member_id
+    limit = int(_setting(s, "library_limit", "3"))
+    if len(_open_loans(s, column == x.id)) + len(set(body.barcodes)) > limit:
+        raise HTTPException(409, f"The limit is {limit} books")
+    for code in set(body.barcodes):
+        b = _find_book(s, code, False)
+        b.issued = True
+        s.add(m.Loan(book_id=b.id, issued_on=today(), **{column.key: x.id}))
+        audit(s, user.username, "book", b.id, "issue")
+    s.commit()
+    return {"due": _due(s, today())}
+
+
+class Return(BaseModel):
+    key: str
+
+
+@router.post("/library/return")
+def give_back(body: Return, user: m.User = Depends(require("library.use")), s: Session = Depends(get_db)):
+    b = _find_book(s, body.key, True)
+    for loan in _open_loans(s, m.Loan.book_id == b.id):
+        loan.returned_on = today()
+    b.issued = False
+    audit(s, user.username, "book", b.id, "return")
+    s.commit()
+    return {"name": b.name}
+
+
+@router.get("/library/overdue")
+def overdue(user: m.User = Depends(require("library.use")), s: Session = Depends(get_db)):
+    return [{"name": s.get(m.Book, l.book_id).name, "who": _who(s, l), "due": _due(s, l.issued_on),
+             "days": (today() - _due(s, l.issued_on)).days}
+            for l in _open_loans(s, m.Loan.issued_on < today() - (_due(s, today()) - today()))]
+
+
+@router.get("/library/history")
+def history(id: int, guest: bool = False, user: m.User = Depends(require("library.use")), s: Session = Depends(get_db)):
+    column = m.Loan.guest_id if guest else m.Loan.member_id
+    return [{"name": s.get(m.Book, l.book_id).name, "issued": l.issued_on, "returned": l.returned_on}
+            for l in s.scalars(select(m.Loan).where(column == id).order_by(m.Loan.id.desc()).limit(50))]
+
+
+class Guest(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+    mobile: str = Field(min_length=6, max_length=20)
+    id_number: str = Field(min_length=4, max_length=30)
+
+
+@router.post("/library/guests", status_code=201)
+def add_guest(body: Guest, user: m.User = Depends(require("library.guest_create")), s: Session = Depends(get_db)):
+    if s.scalar(select(m.LibraryGuest.id).where(m.LibraryGuest.refunded_on.is_(None), m.LibraryGuest.id_number == body.id_number)):
+        raise HTTPException(409, "This ID number is already a guest")
+    g = m.LibraryGuest(**body.model_dump(), deposit=Decimal(_setting(s, "library_deposit", "25.000")), joined_on=today())
+    s.add(g)
+    s.flush()
+    audit(s, user.username, "library_guest", g.id, "add", after={"deposit": str(g.deposit)})
+    s.commit()
+    return {"id": g.id, "deposit": f"{g.deposit:.3f}"}
+
+
+@router.post("/library/guests/{guest_id}/end")
+def end_guest(guest_id: int, user: m.User = Depends(require("library.guest_create")), s: Session = Depends(get_db)):
+    g = s.get(m.LibraryGuest, guest_id)
+    if g is None or g.refunded_on or _open_loans(s, m.Loan.guest_id == guest_id):
+        raise HTTPException(409, "Return all books first")
+    g.refunded_on = today()
+    audit(s, user.username, "library_guest", g.id, "refund", after={"deposit": str(g.deposit)})
+    s.commit()
+    return {"refund": f"{g.deposit:.3f}"}
 
 
 class NewBook(BaseModel):
     name: str = Field(min_length=1, max_length=300)
     author: str | None = Field(None, max_length=200)
+    category: str | None = Field(None, max_length=100)
+    publisher: str | None = Field(None, max_length=200)
     book_no: str | None = Field(None, max_length=40)
+    copies: int = Field(1, ge=1, le=50)
 
 
 @router.post("/library/books", status_code=201)
 def add_book(body: NewBook, user: m.User = Depends(require("library.use")), s: Session = Depends(get_db)):
-    b = m.Book(barcode=f"BKS{(s.scalar(select(func.max(m.Book.id))) or 0) + 1:07d}", **body.model_dump())
-    s.add(b)
+    last = s.scalar(select(func.max(m.Book.id))) or 0
+    made = [m.Book(barcode=f"BKS{last + n:07d}", labelled=False, **body.model_dump(exclude={"copies"}))
+            for n in range(1, body.copies + 1)]
+    s.add_all(made)
     s.flush()
-    audit(s, user.username, "book", b.id, "add")
+    audit(s, user.username, "book", made[0].id, "add", after={"copies": body.copies})
     s.commit()
-    return {"barcode": b.barcode}
+    return {"barcodes": [b.barcode for b in made]}
 
 
-class Move(BaseModel):
-    barcode: str
-    member: str = ""  # member number or card QR, for issue
+@router.get("/library/labels")
+def labels(q: str = "", user: m.User = Depends(require("library.use")), s: Session = Depends(get_db)):
+    """Books still without a label, or one book by barcode or number for a reprint."""
+    cond = or_(m.Book.barcode == q, m.Book.book_no == q) if q else m.Book.labelled.is_(False)
+    out = []
+    for b in s.scalars(select(m.Book).where(cond).order_by(m.Book.id).limit(650)):
+        svg = BytesIO()
+        Code128(b.barcode, writer=SVGWriter()).write(svg, {"write_text": False, "module_height": 8, "quiet_zone": 2})
+        out.append({"name": b.name, "book_no": b.book_no, "barcode": b.barcode,
+                    "image": "data:image/svg+xml;base64," + base64.b64encode(svg.getvalue()).decode()})
+    return out
 
 
-def _limit(s: Session) -> int:
-    row = s.get(m.Setting, "library_limit")
-    return int(row.value) if row else 3
+class Printed(BaseModel):
+    barcodes: list[str]
 
 
-@router.post("/library/{action}")
-def move(action: str, body: Move, user: m.User = Depends(require("library.use")), s: Session = Depends(get_db)):
-    b = s.scalar(select(m.Book).where(m.Book.barcode == body.barcode.strip()).with_for_update())
-    if b is None or action not in ("issue", "return"):
-        raise HTTPException(404, "Book not found")
-    if action == "return":
-        loan = s.scalar(select(m.Loan).where(m.Loan.book_id == b.id, m.Loan.returned_on.is_(None)))
-        if not b.issued:
-            raise HTTPException(409, "This book is not issued")
-        if loan:
-            loan.returned_on = today()
-        b.issued = False
-    else:
-        key = body.member.strip()
-        card = s.scalar(select(m.MemberCard).where(m.MemberCard.code == key))
-        member = s.get(m.Member, card.member_id) if card else get_member(s, key)
-        if member.status != "active":
-            raise HTTPException(409, "This member is " + member.status.replace("_", " "))
-        if b.issued:
-            raise HTTPException(409, "This book is already issued")
-        held = s.scalar(select(func.count(m.Loan.id)).where(m.Loan.member_id == member.id, m.Loan.returned_on.is_(None)))
-        if held >= _limit(s):
-            raise HTTPException(409, f"This member already has {held} books")
-        s.add(m.Loan(book_id=b.id, member_id=member.id, issued_on=today()))
-        b.issued = True
-    audit(s, user.username, "book", b.id, action)
+@router.post("/library/labels/printed")
+def printed(body: Printed, user: m.User = Depends(require("library.use")), s: Session = Depends(get_db)):
+    for b in s.scalars(select(m.Book).where(m.Book.barcode.in_(body.barcodes))):
+        b.labelled = True
     s.commit()
-    return {"ok": True, "name": b.name}
+    return {"ok": True}
 
 
 @router.get("/settings/subscriptions")

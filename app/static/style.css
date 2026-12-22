@@ -29,3 +29,9 @@ label.f{display:block;margin-top:14px;color:var(--mute);font-size:13px}label.f i
 .hit{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #EDEFEC;text-decoration:none;color:inherit}
 .hit:hover{background:#F3F8F7}
 .right{text-align:right}
+/* side menu, as in the portal design */
+.bar{position:fixed;inset:0 auto 0 0;width:200px;flex-direction:column;align-items:stretch;gap:12px;padding:20px 12px;overflow-y:auto}
+.bar nav{display:flex;flex-direction:column;gap:2px}.bar nav a{padding:12px}.bar b{padding:0 12px}.bar span{padding:0 12px}
+body:has(.bar) main{margin:0 0 0 200px;max-width:1200px}
+@media(max-width:800px){.bar{position:static;width:auto}.bar nav{flex-direction:row;flex-wrap:wrap}body:has(.bar) main{margin:0;padding:16px}}
+@media print{.bar{display:none}body:has(.bar) main{margin:0}}
