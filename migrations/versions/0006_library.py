@@ -10,7 +10,7 @@ depends_on = None
 
 
 def upgrade():
-    for t in (m.Book, m.Loan):
+    for t in (m.Book, m.LibraryGuest, m.Loan):  # loans point to guests, so guests come first
         t.__table__.create(op.get_bind(), checkfirst=True)
 
 

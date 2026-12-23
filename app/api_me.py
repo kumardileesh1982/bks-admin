@@ -20,7 +20,7 @@ from .api_receipts import token as receipt_token
 from .auth import require
 from .deps import get_db
 from .security import _secret
-from .services import audit, outstanding, paid_up_to
+from .services import apply_expired_holds, audit, outstanding, paid_up_to
 
 router = APIRouter()
 CODE_SECONDS, SESSION_SECONDS, MAX_TRIES = 600, 30 * 86400, 5
@@ -68,6 +68,8 @@ class Login(Email):
 
 @router.post("/member-app/request")
 def request_code(body: Email, tasks: BackgroundTasks, s: Session = Depends(get_db)):
+    if apply_expired_holds(s, today()):
+        s.commit()
     member = _by_email(s, body.email)
     if member:
         row = s.get(m.MemberLogin, member.id)

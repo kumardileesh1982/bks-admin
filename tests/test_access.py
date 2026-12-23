@@ -25,5 +25,5 @@ def test_events_and_access(env):
     again = client.post("/access/check", json={"code": code}, headers=h).json()
     assert first["allowed"] and not again["allowed"]
     assert client.get(f"/public/pass/{code}").status_code == 200
-    assert len(client.get("/access", headers=h).json()["log"]) == 2
+    assert len(client.get("/access/log", headers=h).json()) == 2
     assert client.post("/admin/clear-test-data", json={"confirm": "DELETE TEST DATA"}, headers=h).status_code == 200

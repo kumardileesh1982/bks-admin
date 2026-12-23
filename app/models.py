@@ -157,9 +157,13 @@ class Waiver(Base):
     reason: Mapped[str] = mapped_column(String(300))
     committee_ref: Mapped[str] = mapped_column(String(200))
     requested_by: Mapped[str] = mapped_column(String(100))
-    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending, approved
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending, approved, rejected
     large: Mapped[bool] = mapped_column(Boolean, default=False)
     period_ids: Mapped[list] = mapped_column(JSON)
+    kind: Mapped[str] = mapped_column(String(10), default="months", server_default="months")  # months or restart
+    subscription_id: Mapped[int | None] = mapped_column(Integer)  # restart only
+    restart_date: Mapped[date | None] = mapped_column(Date)  # restart only
+    decided_note: Mapped[str | None] = mapped_column(String(300))  # why it was refused
     approvals: Mapped[list["WaiverApproval"]] = relationship()
 
 
@@ -240,12 +244,53 @@ class EventPass(Base):
 
 
 class AccessLog(Base):
+    """Every entry or refusal. No foreign keys, so the log stays whatever happens to a device or member."""
     __tablename__ = "access_log"
     id: Mapped[int] = mapped_column(primary_key=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     who: Mapped[str] = mapped_column(String(200))
     allowed: Mapped[bool] = mapped_column(Boolean)
     reason: Mapped[str] = mapped_column(String(100))
+    source: Mapped[str] = mapped_column(String(10), default="screen", server_default="screen")  # screen, device, test, manual
+    device_id: Mapped[int | None] = mapped_column(Integer)
+    member_id: Mapped[int | None] = mapped_column(Integer)
+    plate: Mapped[str | None] = mapped_column(String(20))
+    uid: Mapped[str | None] = mapped_column(String(80), index=True)  # stops a device event being saved twice
+
+
+class AccessDevice(Base):
+    """A door reader or number plate camera. Its password is never stored here, only on the BKS gateway PC."""
+    __tablename__ = "access_devices"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(10))  # door or anpr
+    host: Mapped[str] = mapped_column(String(100), default="")  # address on the BKS network
+    door_no: Mapped[int] = mapped_column(Integer, default=1)  # door number, or channel of a camera
+    direction: Mapped[str] = mapped_column(String(5), default="in")  # in or out
+    practice: Mapped[bool] = mapped_column(Boolean, default=False)  # no hardware: for trying the page
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_seen: Mapped[int | None] = mapped_column(Integer)  # unix seconds
+    last_error: Mapped[str | None] = mapped_column(String(300))
+    synced: Mapped[int | None] = mapped_column(Integer)  # people or plates now held by the device
+
+
+class FamilyOverride(Base):
+    __tablename__ = "family_overrides"
+    family_id: Mapped[int] = mapped_column(ForeignKey("family_members.id"), primary_key=True)
+    allow: Mapped[bool] = mapped_column(Boolean)
+    until: Mapped[date] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(String(300))
+
+
+class GateCommand(Base):
+    """An "open now" request, picked up by the gateway PC."""
+    __tablename__ = "gate_commands"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("access_devices.id"))
+    who: Mapped[str] = mapped_column(String(100))
+    reason: Mapped[str] = mapped_column(String(100))
+    created: Mapped[int] = mapped_column(Integer)  # unix seconds
+    result: Mapped[str | None] = mapped_column(String(200))  # empty until the gateway answers
 
 
 class Book(Base):

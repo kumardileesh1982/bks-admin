@@ -1,5 +1,5 @@
 """Excel export and update, testing-only data clear, and member status."""
-from datetime import timedelta
+from datetime import date, timedelta
 from io import BytesIO
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
@@ -143,8 +143,9 @@ def clear(body: Confirm, user: m.User = Depends(require("users.manage")), s: Ses
     s.execute(update(m.Payment).values(reverses_id=None))
     for table in (m.Allocation, m.Payment, m.WaiverApproval, m.Waiver, m.PeriodLine, m.Period,
                   m.MemberSubscription, m.MemberStatusEvent,
-                  m.AccessOverride, m.MemberCard, m.Loan, m.LibraryGuest, m.FamilyMember, m.MemberLogin, m.Photo):
+                  m.AccessOverride, m.FamilyOverride, m.MemberCard, m.Loan, m.LibraryGuest, m.FamilyMember, m.MemberLogin, m.Photo):
         s.execute(delete(table))
+    s.execute(delete(m.AccessLog).where(m.AccessLog.member_id.is_not(None)))
     n = s.execute(delete(m.Member)).rowcount
     audit(s, user.username, "system", 0, "clear_test_data", after={"members": n})
     s.commit()
@@ -162,6 +163,7 @@ def go_live(body: Confirm, user: m.User = Depends(require("users.manage")), s: S
 
 class Status(BaseModel):
     status: str
+    until: date | None = None  # on hold only: back to active on this day
     reason: str = Field(min_length=3, max_length=300)
 
 
@@ -169,6 +171,8 @@ class Status(BaseModel):
 def status(member_number: str, body: Status, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
     if body.status not in ("active", "on_hold", "left"):
         raise HTTPException(422, "Status must be active, on_hold or left")
-    set_member_status(s, get_member(s, member_number), body.status, body.reason, user.username, today())
+    if body.until and (body.status != "on_hold" or body.until <= today()):
+        raise HTTPException(422, "An end date is only for On hold, and must be after today")
+    set_member_status(s, get_member(s, member_number), body.status, body.reason, user.username, today(), body.until)
     s.commit()
     return {"status": body.status}

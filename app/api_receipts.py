@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from . import models as m
 from .api_members import today
-from .auth import require
+from .auth import require, require_any
 from .deps import get_db
 from .security import _secret
 from .services import BillingError, reverse_payment
@@ -83,7 +83,7 @@ def link(no: str, user: m.User = Depends(require("members.view")), s: Session = 
 
 
 @router.get("/collection")
-def collection(day: date | None = None, user: m.User = Depends(require("payments.receive")), s: Session = Depends(get_db)):
+def collection(day: date | None = None, user: m.User = Depends(require_any("payments.receive", "reports.view")), s: Session = Depends(get_db)):
     day = day or today()
     rows, methods, staff = [], {}, {}
     for p in s.scalars(select(m.Payment).where(m.Payment.paid_on == day).order_by(m.Payment.id)):
@@ -103,7 +103,7 @@ class Reason(BaseModel):
 @router.post("/receipts/{no}/reverse")
 def reverse(no: str, body: Reason, user: m.User = Depends(require("payments.reverse")), s: Session = Depends(get_db)):
     try:
-        rev = reverse_payment(s, _payment(s, no), body.reason, user.username)
+        rev = reverse_payment(s, _payment(s, no), body.reason, user.username, today())
     except BillingError as e:
         raise HTTPException(409, str(e))
     s.commit()

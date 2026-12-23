@@ -5,8 +5,9 @@ import pytest
 
 from app import models as m
 from app.importer import import_members, normalize_phone
+from app.access_rules import everyone
 from app.services import (BillingError, DuplicatePayment, add_subscription, apply_expired_holds, approve_waiver,
-                          can_use_services, outstanding, paid_up_to, premises_access, receive_payment,
+                          can_use_services, outstanding, paid_up_to, receive_payment,
                           request_waiver, reverse_payment, set_member_status)
 
 AS_OF = date(2026, 11, 20)
@@ -89,22 +90,33 @@ def test_large_waiver_needs_president_and_not_the_requester(s):
     assert outstanding(s, mem, date(2026, 11, 30))["total"] == D("8.250")  # 3 periods left
 
 
+def verdict(s, mem, today=AS_OF):
+    s.flush()
+    return next(p for p in everyone(s, today, mem.id) if p["relation"] == "member")["verdict"]
+
+
 def test_hold_blocks_services_and_access(s):
     mem = member(s, upto=date(2027, 3, 31))
-    assert can_use_services(mem) and premises_access(mem, AS_OF)[0]
+    assert can_use_services(mem) and verdict(s, mem).allowed
     set_member_status(s, mem, "on_hold", "working abroad", "staff", AS_OF, date(2027, 1, 5))
-    assert not can_use_services(mem) and not premises_access(mem, AS_OF)[0]
+    assert not can_use_services(mem) and not verdict(s, mem).allowed
     assert apply_expired_holds(s, date(2027, 1, 6)) == 1
     assert can_use_services(mem)
+    # a new hold without an end date is not ended by the old one
+    set_member_status(s, mem, "on_hold", "again", "staff", date(2027, 2, 1))
+    s.flush()
+    assert apply_expired_holds(s, date(2027, 2, 2)) == 0
 
 
 def test_expired_membership_blocked_until_manual_allow(s):
     mem = member(s, upto=date(2026, 10, 1))
-    assert premises_access(mem, AS_OF) == (False, "Blocked: paid up to 2026-09-30")
-    mem.access_manual_until = date(2027, 1, 31)
-    assert premises_access(mem, AS_OF)[0]
+    v = verdict(s, mem)
+    assert not v.allowed and v.reason == "Dues pending"
+    s.add(m.AccessOverride(member_id=mem.id, allow=True, until=date(2027, 1, 31), reason="committee"))
+    v = verdict(s, mem)
+    assert v.allowed and v.until == date(2027, 1, 31)
     set_member_status(s, mem, "left", "moved away", "staff", AS_OF)
-    assert not premises_access(mem, AS_OF)[0]
+    assert not verdict(s, mem).allowed  # a manual allow never brings back a member who left
 
 
 def test_audit_log_records_changes(s):

@@ -1,14 +1,17 @@
+import { accessView, gateView, memberAccess } from './access.js';
+import { auditView, boardView, duesView, staffView, waiveView, waiversView, settingsPage } from './office.js';
+
 const root = document.getElementById('app');
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const date = iso => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'}) : '-';
-const bd = v => Number(v).toFixed(3) + ' BD';
+export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export const date = iso => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'}) : '-';
+export const bd = v => Number(v).toFixed(3) + ' BD';
 const STATUS = {active: ['Active', 'ok'], on_hold: ['On hold', 'wa'], left: ['Left', 'er']};
 const SUBNAME = {membership: 'Membership', badminton: 'Badminton'};
-let me = null;
+export let me = null;
 
 const token = () => sessionStorage.getItem('t');
 
-async function api(path, opts = {}) {
+export async function api(path, opts = {}) {
   const res = await fetch(path, {
     method: opts.method || 'GET',
     headers: {'Content-Type': 'application/json', ...(token() ? {Authorization: 'Bearer ' + token()} : {})},
@@ -28,26 +31,39 @@ async function api(path, opts = {}) {
 }
 
 // Change the page address. If it is already there, just draw the page again.
-const go = h => (location.hash === h ? route() : (location.hash = h));
+export const go = h => (location.hash === h ? route() : (location.hash = h));
 
-const can = perm => me && (me.permissions.includes('*') || me.permissions.includes(perm));
+export const can = perm => me && (me.permissions.includes('*') || me.permissions.includes(perm));
 
-function shell(inner, active = 'members') {
+export function shell(inner) {
+  const link = (show, href, text) => show ? `<a href="#/${href}">${text}</a>` : '';
+  const admin = can('users.manage');
   root.innerHTML = `<header class="bar"><b>BKS Administration</b>
-    <nav><a href="#/" class="${active === 'members' ? 'on' : ''}">Members</a>
-      ${can('members.edit') ? '<a href="#/new">Add member</a>' : ''}
-      ${can('payments.receive') ? '<a href="#/collection">Collection</a>' : ''}
-      ${can('members.view') ? '<a href="#/access">Access</a>' : ''}${can('events.manage') ? '<a href="#/events">Events</a>' : ''}
-      ${can('library.use') ? '<a href="#/library">Library</a>' : ''}${can('users.manage') ? '<a href="#/settings">Settings</a>' : ''}
-      ${can('users.manage') ? `<a href="#/import" class="${active === 'import' ? 'on' : ''}">Import</a>` : ''}</nav>
-    <span>${esc(me.full_name)} · ${esc(me.role.replace('_', ' '))}</span>
-    <button id="out">Log out</button></header><main>${inner}</main>`;
+    <nav aria-label="Main">${link(true, '', 'Dashboard')}${link(can('members.view'), 'members', 'Members')}${link(can('members.edit'), 'new', 'Add member')}
+      ${link(seesDues(), 'dues', can('badminton.view') && !can('members.view') ? 'Badminton' : 'Dues')}${link(can('payments.receive') || can('reports.view'), 'collection', 'Collection')}
+      ${link(can('access.view'), 'access', 'Access control')}${link(can('access.check'), 'gate', 'Gate check')}${link(can('events.manage'), 'events', 'Event passes')}
+      ${link(can('library.use'), 'library', 'Library')}<i></i>${link(can('waiver.request') || can('waiver.approve'), 'waivers', 'Waive off')}
+      ${link(admin, 'staff', 'Staff logins')}${link(admin, 'settings', 'Settings')}${link(admin, 'import', 'Import')}${link(admin, 'activity', 'Activity log')}</nav>
+    <span>${esc(me.full_name)}<br>${esc(me.role.replaceAll('_', ' '))}</span>
+    <button id="pw">Change password</button><button id="out">Log out</button></header><main>${inner}</main>`;
   const page = location.hash.split('/')[1] || '';
-  root.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href').split('/')[1] === (['member', 'pay', 'details'].includes(page) ? '' : page)));
+  const at = {member: 'members', pay: 'members', details: 'members', waive: 'members'}[page] || page;
+  root.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#/' + at));
   document.getElementById('out').onclick = () => { sessionStorage.removeItem('t'); me = null; go('#/login'); };
+  document.getElementById('pw').onclick = () => go('#/password');
 }
 
-function showError(el, e) { el.innerHTML = `<div class="msg er">${esc(e.message)}</div>`; }
+export const seesDues = () => ['payments.receive', 'reports.view', 'members.edit', 'badminton.view'].some(can);
+
+export async function download(path, name, opts = {}) {
+  const res = await fetch(path, {...opts, headers: {Authorization: 'Bearer ' + token()}});
+  if (!res.ok) throw new Error('The download failed. Please try again.');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(await res.blob()); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+export function showError(el, e) { el.innerHTML = `<div class="msg er">${esc(e.message)}</div>`; }
 
 /* ---------- login and password ---------- */
 function loginView() {
@@ -66,7 +82,7 @@ function loginView() {
 }
 
 function passwordView() {
-  shell(`<div class="card" style="max-width:420px"><h1>Choose a new password</h1><div class="mu">You must change your password before you continue. Use at least 10 characters.</div>
+  shell(`<div class="card" style="max-width:420px"><h1>Choose a new password</h1><div class="mu">${me.must_change_password ? 'You must change your password before you continue. ' : ''}Use at least 10 characters.</div>
     <form id="f"><label class="f">Current password<input type="password" id="o" required></label>
     <label class="f">New password<input type="password" id="n" minlength="10" required></label>
     <div id="e"></div><button class="btn p" style="margin-top:16px">Save password</button></form></div>`);
@@ -107,7 +123,7 @@ async function memberView(number) {
   shell('<div class="card">Loading...</div>');
   let m;
   try { m = await api('/members/' + encodeURIComponent(number)); }
-  catch (e) { shell(`<div class="card"><div class="msg er">${esc(e.message)}</div><p><a href="#/">Back to search</a></p></div>`); return; }
+  catch (e) { shell(`<div class="card"><div class="msg er">${esc(e.message)}</div><p><a href="#/members">Back to search</a></p></div>`); return; }
   const [label, cls] = STATUS[m.status] || [m.status, 'wa'];
   const blocked = m.status !== 'active'
     ? `<div class="msg ${cls}">${m.status === 'on_hold' ? 'This member is on hold' : 'This member has left'}. The member cannot log in or use any service.</div>` : '';
@@ -214,24 +230,36 @@ function importView() {
 }
 
 /* ---------- routing ---------- */
-async function route() {
+export async function route() {
+  try { await draw(); } catch (e) { if (me) shell(`<div class="card"><div class="msg er">${esc(e.message)}</div></div>`); }
+}
+
+async function draw() {
   const hash = location.hash || '#/';
   if (!token()) { if (hash !== '#/login') history.replaceState(null, '', '#/login'); loginView(); return; }
   try { if (!me) me = await api('/auth/me'); } catch (e) { loginView(); return; }
   if (me.must_change_password) { passwordView(); return; }
   const [, page, arg] = hash.split('/');
   if (page === 'member' && arg) return memberView(decodeURIComponent(arg)).then(() => fullMember(decodeURIComponent(arg)));
-  if (page === 'collection' && can('payments.receive')) return collectionView(arg);
-  if (page === 'access' && can('members.view')) return accessView();
+  if (page === 'password') return passwordView();
+  if (page === 'collection' && (can('payments.receive') || can('reports.view'))) return collectionView(arg);
+  if (page === 'access' && can('access.view')) return accessView(arg);
+  if (page === 'gate' && can('access.check')) return gateView();
+  if (page === 'dues' && seesDues()) return duesView(arg);
+  if (page === 'waivers' && (can('waiver.request') || can('waiver.approve'))) return waiversView(arg);
+  if (page === 'waive' && arg && can('waiver.request')) return waiveView(decodeURIComponent(arg));
+  if (page === 'staff' && can('users.manage')) return staffView();
+  if (page === 'activity' && can('users.manage')) return auditView();
   if (page === 'events' && can('events.manage')) return eventsView();
   if (page === 'library' && can('library.use')) return libraryView(arg);
-  if (page === 'settings' && can('users.manage')) return settingsView();
+  if (page === 'settings' && can('users.manage')) return settingsView().then(settingsPage);
   if (page === 'details' && arg) return detailsView(decodeURIComponent(arg));
   if (page === 'new' && can('members.edit')) return detailsView(null);
   if (page === 'pay' && arg) return payView(decodeURIComponent(arg));
   if (page === 'import' && can('users.manage')) return Promise.resolve(importView()).then(dataTools);
-  if (page === 'login') history.replaceState(null, '', '#/');
-  searchView();
+  if (page === 'members' && can('members.view')) return searchView();
+  if (page) history.replaceState(null, '', '#/');
+  return boardView();
 }
 /* ---------- full member details ---------- */
 async function detailsView(number) {
@@ -263,7 +291,7 @@ async function detailsView(number) {
   };
   const names = number ? Object.keys(tabs) : ['New member'];
   const fields = t => number ? tabs[t] : ['name', 'cpr', 'email', 'mobile', 'whatsapp', 'member_number', 'date_joined'];
-  const back = number ? `#/member/${encodeURIComponent(number)}` : '#/';
+  const back = number ? `#/member/${encodeURIComponent(number)}` : '#/members';
   shell(`<div><h1>${number ? esc(d.name) : 'Add member'}</h1><div class="mu">${number ? 'Member ' + esc(number) + '. Save each tab before opening another.' : 'Leave member number empty to use the next number. Date joined empty means today.'} <a href="${back}">Back</a></div></div>
     ${number ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">${names.map(t => `<button class="btn tab" data-t="${t}">${t}</button>`).join('')}</div>` : ''}
     <section class="card" style="max-width:520px"><fieldset id="fs" ${edit ? '' : 'disabled'} style="border:0;padding:0;margin:0"></fieldset><div id="e"></div>
@@ -309,7 +337,7 @@ async function fullMember(number) {
     ${keys.map(k => `<div style="display:flex;gap:12px;padding:4px 0"><span class="mu" style="flex:0 0 40%">${name(k)}</span><span style="overflow-wrap:anywhere">${esc(d[k] || '—')}</span></div>`).join('')}</section>`).join('')
     + (can('members.edit') ? `<section class="card" style="margin-top:12px"><h2>Change status</h2>
     <label class="f">Status<select id="st"><option value="active">Active</option><option value="on_hold">On hold</option><option value="left">Left</option></select></label>
-    <label class="f">Reason<input id="why" maxlength="300"></label><div id="se"></div><button class="btn p" id="sb" style="margin-top:12px">Change status</button></section>` : '');
+    <label class="f">On hold until (optional, back to active on this day)<input id="su" type="date"></label><label class="f">Reason<input id="why" maxlength="300"></label><div id="se"></div><button class="btn p" id="sb" style="margin-top:12px">Change status</button></section>` : '');
   card.parentElement.appendChild(box);
   if (can('members.edit')) {
     box.insertAdjacentHTML('beforeend', '<section class="card" style="margin-top:12px"><h2>Membership card QR</h2><button class="btn" id="cq">Show QR</button><div id="ci"></div></section>');
@@ -356,9 +384,11 @@ async function fullMember(number) {
       route();
     } catch (e) { showError(box.querySelector('#ph'), e); }
   }; });
+  if (can('access.view')) await memberAccess(number, box);
+  if (can('waiver.request')) box.insertAdjacentHTML('beforeend', `<p style="text-align:right"><a class="mu" href="#/waive/${encodeURIComponent(number)}">Request waive off</a></p>`);
   const b = box.querySelector('#sb');
   if (b) b.onclick = async () => {
-    try { await api(url + '/status', {method: 'POST', body: {status: box.querySelector('#st').value, reason: box.querySelector('#why').value.trim()}}); route(); }
+    try { await api(url + '/status', {method: 'POST', body: {status: box.querySelector('#st').value, reason: box.querySelector('#why').value.trim(), until: box.querySelector('#su').value || null}}); route(); }
     catch (e) { showError(box.querySelector('#se'), e); }
   };
 }
@@ -482,32 +512,8 @@ async function collectionView(day) {
 }
 
 /* Access control and event pass screens. Uses its api, shell, esc and can. */
-const jf = id => document.getElementById(id).value.trim();
-const act = async (fn, redraw) => { try { await fn(); await redraw(); } catch (e) { showError(document.getElementById('xe'), e); } };
-
-async function accessView() {
-  const r = await api('/access');
-  const mng = can('access.manage');
-  shell(`<div><h1>Access control</h1><div class="mu">Devices are not connected yet. Use the QR check below (a USB scanner also works).</div></div><div id="xe"></div>
-    <section class="card"><h2>Check a QR</h2><input id="qc" placeholder="Scan here" aria-label="QR code" autofocus><div id="qr"></div></section>
-    <section class="card"><h2>Grace period</h2><input id="gd" type="number" min="0" value="${r.grace_days}" aria-label="Grace days" ${mng ? '' : 'disabled'}> days ${mng ? '<button class="btn" id="gs">Save</button>' : ''}</section>
-    ${mng ? `<section class="card"><h2>Allow or block manually</h2><label class="f">Member number<input id="om"></label><label class="f">Action<select id="oa"><option value="1">Allow</option><option value="">Block</option></select></label>
-    <label class="f">Until<input id="ou" type="date"></label><label class="f">Reason<input id="or"></label><button class="btn p" id="os">Save</button></section>` : ''}
-    <section class="card"><h2>Manual list</h2>${r.manual.map(x => `<div>${esc(x.member_number)} ${esc(x.name)} · ${x.allow ? 'Allowed' : 'Blocked'} until ${esc(x.until)} · ${esc(x.reason)}</div>`).join('') || 'None'}</section>
-    <section class="card"><h2>Entry log</h2>${r.log.map(x => `<div>${new Date(x.at).toLocaleString('en-GB')} · ${esc(x.who)} · <b>${x.allowed ? 'ALLOWED' : 'REFUSED'}</b> · ${esc(x.reason)}</div>`).join('') || 'No entries'}</section>`, 'access');
-  const qc = document.getElementById('qc');
-  qc.onkeydown = async e => {
-    if (e.key !== 'Enter' || !qc.value.trim()) return;
-    try {
-      const x = await api('/access/check', {method: 'POST', body: {code: qc.value.trim()}});
-      document.getElementById('qr').innerHTML = `<div class="msg ${x.allowed ? 'ok' : 'er'}">${x.photo ? `<img src="${x.photo}" alt="" style="width:160px;display:block">` : ''}<b>${x.allowed ? 'ALLOWED' : 'REFUSED'}</b> ${esc(x.who)} · ${esc(x.reason)}</div>`;
-      qc.value = '';
-    } catch (err) { showError(document.getElementById('xe'), err); }
-  };
-  if (!mng) return;
-  document.getElementById('gs').onclick = () => act(() => api('/access/grace', {method: 'PUT', body: {days: Number(jf('gd'))}}), accessView);
-  document.getElementById('os').onclick = () => act(() => api('/access/override', {method: 'POST', body: {member_number: jf('om'), allow: !!jf('oa'), until: jf('ou'), reason: jf('or')}}), accessView);
-}
+export const jf = id => document.getElementById(id).value.trim();
+export const act = async (fn, redraw) => { try { await fn(); await redraw(); } catch (e) { showError(document.getElementById('xe'), e); } };
 
 async function eventsView() {
   const list = await api('/events');
@@ -518,6 +524,7 @@ async function eventsView() {
     <label><input type="checkbox" id="ea"> Issue to all registered</label> <label><input type="checkbox" id="er"> Allow re-entry</label> <button class="btn p" id="es">Create</button></section>
     ${list.map(e => `<section class="card" data-e="${e.id}"><h2>${esc(e.name)} · ${esc(e.day)}</h2>
       <input class="rn" placeholder="Name" aria-label="Name"><input class="rm" placeholder="Mobile with country code" aria-label="Mobile"><input class="rp" type="number" value="1" min="1" aria-label="Persons"><button class="btn add">Register</button>
+      <div style="margin:10px 0"><label class="f">Or add registrations from the Jotform Excel download<input type="file" class="xl" accept=".xlsx"></label><div class="xo"></div></div>
       ${issue && e.approve_all ? '<button class="btn p all">Issue all</button>' : ''}
       ${e.passes.map(p => `<div style="padding:4px 0">${esc(p.name)} · ${esc(p.mobile)} · ${p.persons} · ${esc(p.status)}${p.used ? ' · entered' : ''}
         ${issue && p.status === 'pending' ? `<button class="btn" data-p="${p.id}/issue">Approve</button>` : ''}
@@ -528,6 +535,15 @@ async function eventsView() {
   document.querySelectorAll('[data-e]').forEach(box => {
     const v = c => box.querySelector(c).value.trim();
     box.querySelector('.add').onclick = () => post(`/events/${box.dataset.e}/registrations`, {name: v('.rn'), mobile: v('.rm'), persons: Number(v('.rp'))});
+    box.querySelector('.xl').onchange = async ev => {
+      const form = new FormData(), out = box.querySelector('.xo');
+      form.append('file', ev.target.files[0]);
+      const res = await fetch(`/events/${box.dataset.e}/import`, {method: 'POST', headers: {Authorization: 'Bearer ' + token()}, body: form});
+      const r = await res.json().catch(() => ({}));
+      if (!res.ok) return showError(out, new Error(typeof r.detail === 'string' ? r.detail : 'The upload failed'));
+      await eventsView();
+      document.getElementById('xe').innerHTML = `<div class="msg ok">${r.added} added, ${r.already} already registered.</div>` + r.problems.map(p => `<div class="msg er">${esc(p)}</div>`).join('');
+    };
     const all = box.querySelector('.all');
     if (all) all.onclick = () => post(`/events/${box.dataset.e}/issue-all`);
   });
@@ -631,7 +647,7 @@ async function settingsView() {
     ${types.map(t => `<section class="card"><h2>${esc(t.name)}</h2>${t.charges.map(c => `<div>${esc(c.name)}: ${c.rates.map(r => `BD ${r.rate} from ${esc(r.from)}`).join(', ')}</div>`).join('')}</section>`).join('')}
     <section class="card"><h2>Change a rate or add a subscription</h2><label class="f">Subscription<input id="rs" list="subs"></label><datalist id="subs">${types.map(t => `<option value="${esc(t.name)}">`).join('')}</datalist>
     <label class="f">Charge name<input id="rc"></label><label class="f">Monthly rate (BD)<input id="rr" type="number" step="0.001" min="0"></label><label class="f">From date<input id="rf" type="date"></label><button class="btn p" id="rb">Save</button></section>`, 'settings');
-  document.getElementById('rb').onclick = () => act(() => api('/settings/rates', {method: 'POST', body: {subscription: jf('rs'), charge: jf('rc'), monthly_rate: jf('rr'), valid_from: jf('rf')}}), settingsView);
+  document.getElementById('rb').onclick = () => act(() => api('/settings/rates', {method: 'POST', body: {subscription: jf('rs'), charge: jf('rc'), monthly_rate: jf('rr'), valid_from: jf('rf')}}), route);
 }
 
 window.addEventListener('hashchange', route);

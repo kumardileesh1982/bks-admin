@@ -17,6 +17,7 @@ from .api_details import router as details_router
 from .api_family import router as family_router
 from .api_library import router as library_router
 from .api_me import router as me_router
+from .api_office import router as office_router
 from .api_members import router as members_router
 from .api_photos import router as photos_router
 from .api_receipts import router as receipts_router
@@ -64,10 +65,26 @@ app.include_router(details_router)
 app.include_router(tools_router)
 app.include_router(receipts_router)
 app.include_router(access_router)
+app.include_router(office_router)
 app.include_router(library_router)
 app.include_router(family_router)
 app.include_router(me_router)
 app.include_router(photos_router)
+
+
+@app.middleware("http")
+async def headers(request, call_next):
+    res = await call_next(request)
+    res.headers["X-Content-Type-Options"] = "nosniff"
+    res.headers["X-Frame-Options"] = "DENY"
+    res.headers["Referrer-Policy"] = "same-origin"
+    if request.url.path.startswith("/static/"):
+        res.headers["Cache-Control"] = "no-cache"  # browsers check for a new version, so an update shows at once
+    elif "Cache-Control" not in res.headers:
+        res.headers["Cache-Control"] = "no-store"  # member data is not kept in the browser
+    return res
+
+
 STATIC = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

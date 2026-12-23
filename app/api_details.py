@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import models as m
+from .access_rules import plates_of
 from .api_members import get_member, today
 from .auth import require
 from .deps import get_db
@@ -70,6 +71,13 @@ def _check_cpr(s: Session, cpr: str | None, own_id: int | None = None):
         raise HTTPException(409, f"This CPR already belongs to member {other.member_number}")
 
 
+def _check_vehicles(s: Session, text: str):
+    row = s.get(m.Setting, "vehicle_limit")
+    limit = int(row.value) if row else 3
+    if len(plates_of({"vehicles": text})) > limit:
+        raise HTTPException(422, f"The limit is {limit} vehicles for each member")
+
+
 @router.get("/members/{member_number}/details")
 def details(member_number: str, user: m.User = Depends(require("members.view")), s: Session = Depends(get_db)):
     member = get_member(s, member_number)
@@ -89,6 +97,8 @@ def save(member_number: str, body: Details, user: m.User = Depends(require("memb
     _check_lengths(values)
     if values.get("cpr") and values["cpr"] != member.cpr:
         _check_cpr(s, values["cpr"], member.id)
+    if values.get("vehicles") and values["vehicles"] != (member.extra or {}).get("vehicles"):
+        _check_vehicles(s, values["vehicles"])
     before, after, extra = {}, {}, dict(member.extra or {})
     for k, v in values.items():
         old = extra.get(k) if k in EXTRA else getattr(member, k)
@@ -120,6 +130,8 @@ def add(body: Details, user: m.User = Depends(require("members.edit")), s: Sessi
         raise HTTPException(409, "This member number is already used or is too long")
     _check_lengths(values)
     _check_cpr(s, values["cpr"])
+    if values.get("vehicles"):
+        _check_vehicles(s, values["vehicles"])
     values.setdefault("date_joined", today())
     member = m.Member(member_number=number, extra={k: values.pop(k) for k in EXTRA if k in values}, **values)
     s.add(member)

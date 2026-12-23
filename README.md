@@ -1,41 +1,36 @@
-# BKS Members Management: backend
+# BKS Members Management
 
-Phase 1 so far: the billing rules, the database, the business rules on top of it, and the Odoo member import.
+One FastAPI app with a PostgreSQL database: the staff website, the member page and the link to the gates.
 
-## What is here
-- `app/billing.py`: monthly periods with start and end dates, VAT, payment allocation, outstanding dues. Pure functions.
-- `app/models.py`: database tables (members, subscription types, charges and rates, periods, payments, allocations, waivers with approvals, status history, audit log). Nothing is deleted.
-- `app/services.py`: receiving a payment (several months, several subscriptions, duplicate check), reversals, waive offs with approval rules, member status (active, on hold, left), premises access, and the audit log.
-- `app/importer.py` and `scripts/import_members.py`: import members from the Odoo export. Doubtful rows go to a review list.
-- `app/main.py`: FastAPI app with `/health` and `/billing/preview`.
-- `app/auth.py`, `app/security.py`, `app/permissions.py`: staff login (password and token), roles, lock after 5 wrong attempts, and user management by the admin.
-- `migrations/`: Alembic migrations. The app applies them on every start, so tables are created or updated safely.
-- `app/api_members.py`, `app/api_admin.py`, `app/static/`: member endpoints and the staff screens.
-- `tests/`: 39 tests, including the real Odoo invoices, roles and migrations.
-
-## Run the tests
-    pip install -r requirements-dev.txt
-    pytest
-
-## Import members
-    python scripts/import_members.py members.xlsx
-Set `DATABASE_URL` to import into PostgreSQL. Without it a local `bks.db` file is used.
-
-## Deploy on Render (from GitHub)
-1. Push this folder to a GitHub repository.
-2. In Render choose New, then Blueprint, and select the repository. `render.yaml` creates the web service and the PostgreSQL database.
-3. Check the plan names and region in the Render dashboard. Use a paid database with backups for real member data.
-The Docker image also runs on Amazon later.
-
-## Staff web screens
-Open the service address in a browser. Screens so far: login, forced password change, member search, member profile with dues, receive payment, and (admin only) import members from the Odoo Excel export. The pages are plain HTML and JavaScript in `app/static`, served by the same app, so there is nothing extra to deploy.
+## What is built
+- **Members**: search, full details, add, edit, status (active, on hold with an end date, left), family, photos, Excel import and update
+- **Money**: monthly periods, receive payment, receipts with QR, reversal, daily collection, dues list by date with Excel, waive off and restart with approval
+- **Access control**: rules, gates and cameras, manual allow or block, card QR, event passes, gate check page, entry log with Excel, gateway PC for Hikvision
+- **Library**: issue, return, overdue, barcode labels, guests with deposit
+- **Office**: dashboard by role, staff logins and roles, settings, activity log
+- **Member page** `/static/me.html`: login by email code, dues, receipts, family cards
 
 ## Not built yet
-Login and roles, the staff screens, the library, Tally export, receivables, events, the BKS Elite app, messages, access control, and the Padasala system.
+Desks and kiosk, receivables and sponsorships, venue booking calendar, messages and reminders, sponsor offers, Tally export, second screen and slideshow, Padasala link, the BKS Elite phone app.
 
-## First login (Render)
-1. In the service's Environment tab add `INITIAL_ADMIN_PASSWORD` (a long password).
-2. On the first start the app creates the user `admin` with that password.
-3. Log in at `POST /auth/login`, then change the password at `POST /auth/change-password`.
-4. Delete `INITIAL_ADMIN_PASSWORD` from the Environment tab.
-`/docs` is switched off when `ENVIRONMENT=production`.
+## Where things are
+| File | What it does |
+|---|---|
+| `app/services.py`, `app/billing.py` | Dues, payments, waive offs. The only place with money rules |
+| `app/access_rules.py` | Who may enter and until when. The only place with this rule |
+| `app/api_access.py` | Access control pages, gates, log, events, gateway |
+| `app/gateway/` | The program for the BKS PC. Staff download it from the Access control page |
+| `app/api_office.py`, `app/reports.py` | Dashboard, dues list, waive off, settings |
+| `app/permissions.py` | What each role may do |
+| `app/static/` | The screens |
+| `migrations/` | Database changes. The app applies them on every start |
+
+## Tests
+    pip install -r requirements-dev.txt
+    pytest
+Set `TEST_DATABASE_URL` to an EMPTY, throw-away PostgreSQL database to test on PostgreSQL. The tests delete everything in it.
+
+## First login on Render
+1. In the Environment tab add `INITIAL_ADMIN_PASSWORD` (a long password). The first start creates the user `admin`.
+2. Log in, choose a new password, then delete `INITIAL_ADMIN_PASSWORD`.
+3. For member login codes add `SMTP_USER` and `SMTP_PASSWORD`.

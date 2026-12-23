@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -20,7 +22,12 @@ def s():
 
 @pytest.fixture
 def env():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    url = os.getenv("TEST_DATABASE_URL")  # set to a throw-away PostgreSQL database to test on the real thing
+    if url:
+        engine = make_engine(url)
+        Base.metadata.drop_all(engine)
+    else:
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     Session = make_session_factory(engine)
     with Session() as s:
@@ -34,3 +41,4 @@ def env():
     app.dependency_overrides[get_db] = override
     yield TestClient(app), Session
     app.dependency_overrides.clear()
+    engine.dispose()

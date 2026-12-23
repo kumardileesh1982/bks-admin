@@ -58,7 +58,7 @@ def _setting(s: Session, key: str, default: str) -> str:
 
 
 def _due(s: Session, issued_on: date) -> date:
-    return issued_on + timedelta(days=int(_setting(s, "library_days", "15")))
+    return issued_on + timedelta(days=int(_setting(s, "library_days", "14")))
 
 
 def _open_loans(s: Session, *where):

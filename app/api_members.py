@@ -5,12 +5,13 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import models as m
 from .auth import require
 from .deps import get_db
-from .services import (BillingError, DuplicatePayment, balance, next_receipt_no, outstanding, paid_up_to,
+from .services import (BillingError, DuplicatePayment, apply_expired_holds, balance, next_receipt_no, outstanding, paid_up_to,
                        preview_payment, receive_payment, unpaid_periods)
 
 router = APIRouter()
@@ -25,6 +26,8 @@ def get_member(s: Session, number: str) -> m.Member:
     member = s.scalar(select(m.Member).where(m.Member.member_number == number))
     if member is None:
         raise HTTPException(404, "No such member")
+    if member.status == "on_hold" and apply_expired_holds(s, today()):
+        s.commit()
     return member
 
 
@@ -92,6 +95,8 @@ def pay(member_number: str, body: PaymentIn, user: m.User = Depends(require("pay
     if body.method not in METHODS:
         raise HTTPException(422, "Unknown payment method")
     member = get_member(s, member_number)
+    # One payment at a time for a member: a double click or two desks cannot pay the same months twice.
+    s.execute(select(m.Member.id).where(m.Member.id == member.id).with_for_update())
     day = today()
     try:
         amount = preview_payment(s, member, body.months, body.codes)["amount_due"]
@@ -103,6 +108,9 @@ def pay(member_number: str, body: PaymentIn, user: m.User = Depends(require("pay
     except BillingError as e:
         s.rollback()
         raise HTTPException(422, str(e))
+    except IntegrityError:  # another desk took this receipt number at the same moment
+        s.rollback()
+        raise HTTPException(503, "Another payment was saved at the same moment. Nothing was saved here. Please press again.")
     s.commit()
     return {"receipt_no": payment.receipt_no, "amount": str(payment.amount), "method": payment.method, "paid_on": day,
             "paid_up_to": {x.key: paid_up_to(x) for x in member.subscriptions}}

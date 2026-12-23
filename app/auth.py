@@ -31,10 +31,14 @@ def current_user(cred: HTTPAuthorizationCredentials | None = Depends(bearer), s:
 
 
 def require(perm: str):
+    return require_any(perm)
+
+
+def require_any(*perms: str):
     def check(user: m.User = Depends(current_user)) -> m.User:
         if user.must_change_password:
             raise HTTPException(403, "Change your password first")
-        if not allowed(user.role, perm):
+        if not any(allowed(user.role, p) for p in perms):
             raise HTTPException(403, "Not allowed for your role")
         return user
     return check
@@ -49,7 +53,7 @@ class LoginIn(BaseModel):
 def login(body: LoginIn, s: Session = Depends(get_db)):
     user = s.scalar(select(m.User).where(m.User.username == body.username.strip().lower()))
     if user is None or not user.active:
-        audit(s, body.username[:50], "user", "-", "login_failed")
+        audit(s, "unknown user", "user", "-", "login_failed")  # the typed text is not kept: it can be a password
         s.commit()
         raise HTTPException(401, "Wrong username or password")
     if user.locked_until and user.locked_until > _now():
@@ -130,6 +134,8 @@ def update_user(user_id: int, body: UserPatch, admin: m.User = Depends(require("
     u = s.get(m.User, user_id)
     if u is None:
         raise HTTPException(404, "No such user")
+    if u.id == admin.id and body.role not in (None, u.role):
+        raise HTTPException(422, "You cannot change your own role")
     before = {"role": u.role, "active": u.active}
     if body.role is not None:
         if body.role not in ROLES:
@@ -140,6 +146,25 @@ def update_user(user_id: int, body: UserPatch, admin: m.User = Depends(require("
             raise HTTPException(422, "You cannot switch yourself off")
         u.active = body.active
     audit(s, admin.username, "user", u.id, "update", before=before, after={"role": u.role, "active": u.active})
+    s.commit()
+    return {"ok": True}
+
+
+class ResetIn(BaseModel):
+    temp_password: str = Field(min_length=10)
+
+
+@router.post("/users/{user_id}/reset-password")
+def reset_password(user_id: int, body: ResetIn, admin: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
+    """For a forgotten password. The person must choose a new one at the next login."""
+    u = s.get(m.User, user_id)
+    if u is None:
+        raise HTTPException(404, "No such user")
+    if u.id == admin.id:
+        raise HTTPException(422, "Use Change password for your own login")
+    u.password_hash, u.must_change_password = hash_password(body.temp_password), True
+    u.failed_attempts, u.locked_until = 0, None
+    audit(s, admin.username, "user", u.id, "reset_password")
     s.commit()
     return {"ok": True}
 

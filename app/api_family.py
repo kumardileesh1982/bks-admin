@@ -1,7 +1,6 @@
 """Family (spouse and children under 18, with exceptions) and the family card page."""
 import hashlib
 import hmac
-import io
 import secrets
 from datetime import date
 from typing import Literal
@@ -21,6 +20,12 @@ from .security import _secret
 from .services import audit
 
 router = APIRouter()
+
+
+def new_code(prefix: str) -> str:
+    """The number inside a card QR: digits only and 18 long, so a Hikvision reader can hold it as a card number.
+    The first digit tells the kind of card; the rest is random and cannot be guessed."""
+    return {"M": "1", "F": "2", "E": "3"}[prefix] + f"{secrets.randbelow(10 ** 17):017d}"
 
 
 def adult(dob: date, on: date) -> bool:
@@ -73,7 +78,7 @@ def add(member_number: str, body: Person, user: m.User = Depends(require("member
         elif not allowed(user.role, "access.manage"):
             raise HTTPException(403, "Only the Office Secretary or admin can give an age exception")
     f = m.FamilyMember(member_id=member.id, relation=body.relation, name=body.name, date_of_birth=body.date_of_birth,
-                       exception_reason=reason, code="F" + secrets.token_hex(12))
+                       exception_reason=reason, code=new_code("F"))
     s.add(f)
     s.flush()
     audit(s, user.username, "member", member.id, "family_add", after={"name": body.name, "exception": reason})
@@ -101,7 +106,7 @@ def cards_link(member_number: str, user: m.User = Depends(require("members.edit"
     member = get_member(s, member_number)
     row = s.get(m.MemberCard, member.id)
     if row is None:
-        row = m.MemberCard(member_id=member.id, code="M" + secrets.token_hex(12))
+        row = m.MemberCard(member_id=member.id, code=new_code("M"))
         s.add(row)
         audit(s, user.username, "member", member.id, "card_issued")
         s.commit()
