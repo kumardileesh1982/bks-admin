@@ -27,7 +27,7 @@ def test_books_and_rates(env):
     assert client.post("/settings/rates", json=rate, headers=h).status_code == 200
     join = {"subscription": "badminton", "start": "2027-01-01"}
     assert client.post(f"/members/{n}/subscriptions", json=join, headers=h).status_code == 201
-    join["person"] = "Child One"
+    join["family_id"] = client.post(f"/members/{n}/family", json={"relation": "child", "name": "Child One", "date_of_birth": "2018-01-01"}, headers=h).json()["id"]
     assert client.post(f"/members/{n}/subscriptions", json=join, headers=h).status_code == 201
     assert client.post(f"/members/{n}/subscriptions", json=join, headers=h).status_code == 409
     subs = client.get(f"/members/{n}", headers=h).json()["subscriptions"]

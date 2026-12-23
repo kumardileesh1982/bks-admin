@@ -10,10 +10,12 @@ from sqlalchemy.orm import Session
 
 from . import models as m
 from .api_access import _log_query, _utc, excel
+from .api_billing import accrue_contracts, bills_for
+from .api_desks import unsettled
 from .api_library import _setting
 from .api_members import get_member, today
 from .auth import current_user, require, require_any
-from .billing import money
+from .billing import VAT_RATE, money
 from .deps import get_db
 from .permissions import PERMS, ROLES, WORDS, allowed
 from .reports import dues
@@ -28,6 +30,7 @@ SETTINGS = {  # key: (label, default, lowest, highest)
     "library_limit": ("Library: books one person can hold", "3", 1, 50),
     "library_deposit": ("Library: guest deposit (BD)", "25.000", 0, 1000),
     "vehicle_limit": ("Vehicles for each member", "3", 1, 20),
+    "event_all_venues": ("Events: allow only one event at a time in all venues together (0 = check each venue separately)", "1", 0, 1),
     "waiver_large_months": ("Waive off: more months than this also needs the President", "6", 1, 120),
 }
 
@@ -69,6 +72,10 @@ CARDS = {  # code: (title, permissions that may see it)
     "badminton": ("Badminton dues", ("badminton.view", "payments.receive", "reports.view")),
     "members": ("Members", ("members.view",)),
     "waivers": ("Waive off waiting", ("waiver.approve", "waiver.request")),
+    "invoices": ("Invoices and sponsorships due", ("billing.view",)),
+    "problems": ("Problems reported by members", ("problems.answer",)),
+    "desks": ("Desks not settled", ("desks.receive", "reports.view")),
+    "events": ("Next events", ("events.manage", "events.view")),
     "access": ("Gate today", ("access.view",)),
     "library": ("Library", ("library.use",)),
     "activity": ("Last activity", ("payments.receive", "members.edit", "library.use")),
@@ -94,7 +101,7 @@ def dashboard(user: m.User = Depends(current_user), s: Session = Depends(get_db)
     for code in show:
         card = {"code": code, "title": CARDS[code][0], "rows": [], "link": None, "big": None}
         if code == "collection":
-            rows = s.execute(select(m.Payment.method, func.sum(m.Payment.amount)).where(m.Payment.paid_on == day).group_by(m.Payment.method)).all()
+            rows = s.execute(select(m.Payment.method, func.sum(m.Payment.amount)).where(m.Payment.paid_on == day, m.Payment.kind != "desk").group_by(m.Payment.method)).all()
             card.update(big=f"BD {sum((money(v) for _, v in rows), Decimal(0)):.3f}", rows=[[k, f"BD {money(v):.3f}"] for k, v in sorted(rows)], link="#/collection")
         elif code in ("dues", "badminton"):
             mine = [x for x in owed if (x["code"] == "badminton") == (code == "badminton")]
@@ -105,6 +112,22 @@ def dashboard(user: m.User = Depends(current_user), s: Session = Depends(get_db)
             card.update(big=str(n.get("active", 0)), rows=[["On hold", str(n.get("on_hold", 0))], ["Left", str(n.get("left", 0))]], link="#/members")
         elif code == "waivers":
             card.update(big=str(s.scalar(select(func.count()).select_from(m.Waiver).where(m.Waiver.status == "pending"))), link="#/waivers")
+        elif code == "invoices":
+            accrue_contracts(s, day)
+            s.commit()
+            rows = [b for b in bills_for(s, m.Bill.cancelled.is_(False), limit=20000) if Decimal(b["balance"]) > 0]
+            total = lambda r: f"BD {sum((Decimal(b['balance']) for b in r), Decimal(0)):.3f}"
+            card.update(big=total(rows), link="#/invoices", rows=[["Overdue", total([b for b in rows if b["state"] == "overdue"])],
+                        ["Not invoiced yet", total([b for b in rows if not b["number"]])]])
+        elif code == "problems":
+            card.update(big=str(s.scalar(select(func.count()).select_from(m.Problem).where(m.Problem.answer.is_(None)))), link="#/messages/problems")
+        elif code == "desks":
+            open_, names = unsettled(s), dict(s.execute(select(m.Desk.id, m.Desk.name)).all())
+            each = {names[k]: sum(v.values(), Decimal(0)) for k, v in open_.items()}
+            card.update(big=f"BD {sum(each.values(), Decimal(0)):.3f}", rows=[[k, f"BD {v:.3f}"] for k, v in each.items()], link="#/desks" if allowed(role, "desks.receive") else None)
+        elif code == "events":
+            card.update(link="#/events", rows=[[e.name, f"{e.day:%d/%m}" + (f", {e.starts}" if e.starts else "")] for e in s.scalars(
+                select(m.Event).where(m.Event.day >= day, m.Event.cancelled.is_(False)).order_by(m.Event.day, m.Event.starts).limit(4))])
         elif code == "access":
             sub = _log_query(day, day, "", "", None).where(m.AccessLog.source != "test").order_by(None).subquery()
             n = dict(s.execute(select(sub.c.allowed, func.count()).group_by(sub.c.allowed)).all())
@@ -191,7 +214,8 @@ def waivable(member_number: str, user: m.User = Depends(require("waiver.request"
     out = []
     for sub in member.subscriptions:
         accrue(s, sub, today())
-        out.append({"id": sub.id, "name": sub.label, "periods": [{"id": p.id, "start": p.start_date, "end": p.end_date, "balance": str(balance(p))}
+        out.append({"id": sub.id, "name": sub.label, "periods": [{"id": p.id, "start": p.start_date, "end": p.end_date, "balance": str(balance(p)),
+                                                                  "charges": [{"name": x.charge_name, "amount": str(x.amount)} for x in p.lines if not x.waived]}
                                                                  for p in unpaid_periods(sub) if p.start_date <= today()]})
     s.commit()
     return {"name": member.name, "subscriptions": out}
@@ -199,7 +223,8 @@ def waivable(member_number: str, user: m.User = Depends(require("waiver.request"
 
 class WaiverIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
-    kind: Literal["months", "restart"]
+    kind: Literal["months", "charges", "restart"]
+    charges: list[str] = Field([], max_length=30)
     period_ids: list[int] = Field([], max_length=600)
     subscription_id: int | None = None
     restart_date: date | None = None
@@ -219,12 +244,20 @@ def add_waiver(member_number: str, body: WaiverIn, user: m.User = Depends(requir
         restart = (sub, body.restart_date)
     try:
         w = request_waiver(s, member, body.period_ids, body.reason, body.committee_ref, user.username,
-                           large_months=int(_setting(s, "waiver_large_months", "6")), restart=restart)
+                           large_months=int(_setting(s, "waiver_large_months", "6")), restart=restart,
+                           charges=sorted(set(body.charges)) if body.kind == "charges" else None)
     except BillingError as e:
         s.rollback()
         raise HTTPException(409, str(e))
     s.commit()
     return {"id": w.id, "large": w.large}
+
+
+def _waived_amount(w: m.Waiver, p: m.Period) -> Decimal:
+    if w.kind != "charges":
+        return balance(p)
+    part = sum((x.amount for x in p.lines if not x.waived and x.charge_name in w.charges), Decimal(0))
+    return money(part + part * VAT_RATE)
 
 
 @router.get("/waivers")
@@ -235,9 +268,9 @@ def waivers(status: Literal["pending", "approved", "rejected"] = "pending", user
         member = s.get(m.Member, w.member_id)
         periods = [p for p in (s.get(m.Period, i) for i in w.period_ids) if p]
         sub = s.get(m.MemberSubscription, w.subscription_id) if w.subscription_id else None
-        out.append({"id": w.id, "member_number": member.member_number, "name": member.name, "kind": w.kind, "restart_date": w.restart_date,
+        out.append({"id": w.id, "member_number": member.member_number, "name": member.name, "kind": w.kind, "charges": w.charges, "restart_date": w.restart_date,
                     "subscription": sub.label if sub else None, "reason": w.reason, "committee_ref": w.committee_ref, "requested_by": w.requested_by,
-                    "large": w.large, "note": w.decided_note, "months": len(w.period_ids), "amount": f"{sum((balance(p) for p in periods), Decimal(0)):.3f}",
+                    "large": w.large, "note": w.decided_note, "months": len(w.period_ids), "amount": f"{sum((_waived_amount(w, p) for p in periods), Decimal(0)):.3f}",
                     "from": min((p.start_date for p in periods), default=None), "to": max((p.end_date for p in periods), default=None),
                     "approvals": [{"who": a.approver, "role": a.role} for a in w.approvals], "mine": w.requested_by == user.username})
     return out

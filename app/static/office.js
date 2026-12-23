@@ -63,17 +63,20 @@ export async function duesView(code = '') {
 export async function waiveView(number) {
   const url = `/members/${encodeURIComponent(number)}`;
   const w = await api(url + '/waivable');
+  const charges = [...new Set(w.subscriptions.flatMap(s => s.periods.flatMap(p => p.charges.map(c => c.name))))];
   shell(`<div><h1>Request waive off</h1><div class="mu">${esc(w.name)} · Member ${esc(number)}. Nothing changes until a senior officer approves. <a href="#/member/${encodeURIComponent(number)}">Back</a></div></div><div id="xe"></div>
     <section class="card" style="max-width:640px"><label class="opt"><input type="radio" name="k" value="months" checked> <span><b>Waive months</b><div class="mu">The chosen months are cancelled. The dates stay the same.</div></span></label>
+      <label class="opt"><input type="radio" name="k" value="charges"> <span><b>Waive only some charges</b><div class="mu">For example only the welfare fund. The rest of the month stays due.</div></span></label>
       <label class="opt"><input type="radio" name="k" value="restart"> <span><b>Restart from a date</b><div class="mu">All unpaid months before the date are cancelled, and a new month starts on the date.</div></span></label>
       <div id="km">${w.subscriptions.map(s => s.periods.length ? `<h2 style="margin-top:16px">${esc(s.name)}</h2>${s.periods.map(p => `<label class="opt"><input type="checkbox" class="pd" value="${p.id}"><span style="flex:1">${date(p.start)} to ${date(p.end)}</span>${bd(p.balance)}</label>`).join('')}` : '').join('') || '<p class="mu">No unpaid months.</p>'}</div>
+      <div id="kc" hidden><h2 style="margin-top:16px">Charges to waive</h2>${charges.map(c => `<label class="opt"><input type="checkbox" class="ch" value="${esc(c)}"> ${esc(c)}</label>`).join('')}</div>
       <div id="kr" class="fields" hidden><label class="f">Subscription<select id="ws">${w.subscriptions.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label><label class="f">Restart date<input id="wd" type="date"></label></div>
       <label class="f">Reason<input id="wr" maxlength="300"></label><label class="f">Committee decision (meeting date and item)<input id="wc" maxlength="200"></label>
       <button class="btn p" id="wb" style="margin-top:16px">Send for approval</button></section>`);
   const kind = () => document.querySelector('[name=k]:checked').value;
-  document.querySelectorAll('[name=k]').forEach(x => { x.onchange = () => { $('km').hidden = kind() === 'restart'; $('kr').hidden = kind() !== 'restart'; }; });
+  document.querySelectorAll('[name=k]').forEach(x => { x.onchange = () => { $('km').hidden = kind() === 'restart'; $('kr').hidden = kind() !== 'restart'; $('kc').hidden = kind() !== 'charges'; }; });
   $('wb').onclick = () => act(() => api(url + '/waivers', {method: 'POST', body: {kind: kind(), reason: jf('wr'), committee_ref: jf('wc'),
-    ...(kind() === 'months' ? {period_ids: [...document.querySelectorAll('.pd:checked')].map(x => Number(x.value))} : {subscription_id: Number(jf('ws')), restart_date: jf('wd') || null})}}), async () => go('#/waivers'));
+    ...(kind() !== 'restart' ? {period_ids: [...document.querySelectorAll('.pd:checked')].map(x => Number(x.value)), charges: kind() === 'charges' ? [...document.querySelectorAll('.ch:checked')].map(x => x.value) : []} : {subscription_id: Number(jf('ws')), restart_date: jf('wd') || null})}}), async () => go('#/waivers'));
 }
 
 export async function waiversView(status = 'pending') {
@@ -82,7 +85,7 @@ export async function waiversView(status = 'pending') {
   shell(`<div><h1>Waive off</h1><div class="mu">Start a request from the small link at the bottom of the member's page.</div></div><div id="xe"></div>
     <div class="tabs">${['pending', 'approved', 'rejected'].map(x => `<a class="btn ${x === status ? 'p' : ''}" href="#/waivers/${x}">${{pending: 'Waiting', approved: 'Approved', rejected: 'Refused'}[x]}</a>`).join('')}</div>
     ${list.map(w => `<section class="card" data-w="${w.id}"><div class="tabs"><div style="flex:1;min-width:220px"><h2 style="margin:0"><a href="#/member/${encodeURIComponent(w.member_number)}">${esc(w.name)}</a> <span class="mu">${esc(w.member_number)}</span></h2></div>${w.large ? '<span class="tag wa">Large: needs the President too</span>' : ''}</div>
-      <p>${w.kind === 'restart' ? `Restart ${esc(w.subscription)} from <b>${date(w.restart_date)}</b>, cancelling ${w.months} unpaid month${w.months === 1 ? '' : 's'}` : `Waive <b>${w.months} month${w.months === 1 ? '' : 's'}</b>`}${w.from ? ` (${date(w.from)} to ${date(w.to)})` : ''}${status === 'pending' ? `, ${bd(w.amount)}` : ''}</p>
+      <p>${w.kind === 'restart' ? `Restart ${esc(w.subscription)} from <b>${date(w.restart_date)}</b>, cancelling ${w.months} unpaid month${w.months === 1 ? '' : 's'}` : `Waive ${w.kind === 'charges' ? `only <b>${w.charges.map(esc).join(', ')}</b> for ` : ''}<b>${w.months} month${w.months === 1 ? '' : 's'}</b>`}${w.from ? ` (${date(w.from)} to ${date(w.to)})` : ''}${status === 'pending' ? `, ${bd(w.amount)}` : ''}</p>
       <div class="mu">${esc(w.reason)} · ${esc(w.committee_ref)} · Requested by ${esc(w.requested_by)}${w.approvals.map(a => ` · Approved by ${esc(a.who)} (${words(a.role)})`).join('')}${w.note ? ' · Refused: ' + esc(w.note) : ''}</div>
       ${status === 'pending' && approver && !w.mine && !w.approvals.some(a => a.who === me.username) ? '<div class="tabs" style="margin-top:12px"><button class="btn p s yes">Approve</button><input class="note" placeholder="Reason, if you refuse" aria-label="Reason" style="flex:1;max-width:320px"><button class="btn s no">Refuse</button></div>' : ''}</section>`).join('') || '<section class="card"><div class="mu">Nothing here.</div></section>'}`);
   document.querySelectorAll('[data-w]').forEach(box => {
@@ -120,7 +123,7 @@ export async function staffView() {
 export async function settingsPage() {
   const main = document.querySelector('main');
   const [general, boards] = await Promise.all([api('/settings/general'), api('/settings/dashboard')]);
-  main.insertAdjacentHTML('beforeend', `<section class="card"><h2>General</h2><div class="fields">${general.map(x => `<label class="f">${esc(x.label)}<input data-g="${x.key}" type="number" min="0" step="${x.key === 'library_deposit' ? '0.001' : '1'}" value="${esc(x.value)}"></label>`).join('')}</div>
+  main.insertAdjacentHTML('beforeend', `<section class="card"><h2>General</h2><div class="fields">${general.map(x => `<label class="f">${esc(x.label)}<input data-g="${x.key}" type="number" min="0" step="${x.key === 'library_deposit' ? '0.001' : '1'}" ${x.key === 'event_all_venues' ? 'max="1"' : ''} value="${esc(x.value)}"></label>`).join('')}</div>
       <button class="btn p" id="ge" style="margin-top:16px">Save</button><div id="gx"></div></section>
     <section class="card"><h2>Dashboard cards for each role</h2><div class="mu">Changes are saved as you tick.</div><div id="bx"></div>${boards.map(b => `<div class="row" data-r="${b.role}" style="justify-content:flex-start;flex-wrap:wrap"><b style="flex:0 0 160px">${words(b.role)}</b>${b.cards.map(c => `<label style="font-size:14px"><input type="checkbox" value="${c.code}" ${c.on ? 'checked' : ''}> ${esc(c.title)}</label>`).join('')}</div>`).join('')}</section>`);
   $('ge').onclick = async () => {

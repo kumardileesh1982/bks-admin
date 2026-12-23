@@ -125,7 +125,7 @@ def printed(body: Printed, user: m.User = Depends(require("library.use")), s: Se
 
 @router.get("/settings/subscriptions")
 def subscriptions(user: m.User = Depends(require("members.view")), s: Session = Depends(get_db)):
-    return [{"code": t.code, "name": t.name, "requires_membership": t.requires_membership,
+    return [{"code": t.code, "name": t.name, "requires_membership": t.requires_membership, "for_family": t.for_family and t.code != "membership",
              "charges": [{"name": c.name, "rates": [{"rate": f"{r.monthly_rate:.3f}", "from": r.valid_from} for r in c.rates]}
                          for c in t.charges]}
             for t in s.scalars(select(m.SubscriptionType).order_by(m.SubscriptionType.id))]
@@ -166,17 +166,65 @@ def set_rate(body: Rate, user: m.User = Depends(require("users.manage")), s: Ses
 class Join(BaseModel):
     subscription: str
     start: date
-    person: str = Field("", max_length=200)
+    family_id: int | None = None
 
 
 @router.post("/members/{member_number}/subscriptions", status_code=201)
 def join(member_number: str, body: Join, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
     member = get_member(s, member_number)
-    if any(x.type.code == body.subscription and x.person.lower() == body.person.strip().lower() for x in member.subscriptions):
-        raise HTTPException(409, "The member already has this subscription")
+    family = s.get(m.FamilyMember, body.family_id) if body.family_id else None
+    if body.family_id and (family is None or family.member_id != member.id or not family.active):
+        raise HTTPException(404, "No such family member")
+    old = next((x for x in member.subscriptions if x.type.code == body.subscription and x.family_id == body.family_id and (body.family_id or not x.person)), None)
+    if old and old.ended_on is None:
+        raise HTTPException(409, f"{family.name if family else 'The member'} already has this subscription")
+    if old:  # joined before and stopped: the same record goes on, with its history
+        if body.start < old.next_start:
+            raise HTTPException(409, f"The new start must be {old.next_start:%d/%m/%Y} or later")
+        old.ended_on, old.next_start, old.anchor_day = None, body.start, body.start.day
+        audit(s, user.username, "subscription", old.id, "start_again", after={"start": str(body.start)})
+        s.commit()
+        return {"ok": True}
     try:
-        add_subscription(s, member, body.subscription, body.start, user.username, person=body.person.strip())
+        add_subscription(s, member, body.subscription, body.start, user.username, family=family)
     except BillingError as e:
         raise HTTPException(409, str(e))
+    s.commit()
+    return {"ok": True}
+
+
+class Stop(BaseModel):
+    code: str  # the key shown on the member page, such as badminton or badminton.12
+    last_day: date
+
+
+@router.post("/members/{member_number}/subscriptions/stop")
+def stop(member_number: str, body: Stop, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
+    """No new month starts after the last day. Months already due stay due."""
+    member = get_member(s, member_number)
+    sub = next((x for x in member.subscriptions if x.key == body.code), None)
+    if sub is None:
+        raise HTTPException(404, "No such subscription")
+    if sub.type.code == "membership":
+        raise HTTPException(409, "Membership is stopped by changing the member status")
+    sub.ended_on = body.last_day
+    audit(s, user.username, "subscription", sub.id, "stop", after={"last_day": str(body.last_day)})
+    s.commit()
+    return {"ok": True}
+
+
+class ForFamily(BaseModel):
+    code: str
+    on: bool
+
+
+@router.put("/settings/subscriptions/family")
+def for_family(body: ForFamily, user: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
+    """Whether spouses and children may take this subscription. Membership is always for the main member only."""
+    t = s.scalar(select(m.SubscriptionType).where(m.SubscriptionType.code == body.code))
+    if t is None or t.code == "membership":
+        raise HTTPException(422, "Membership is only for the main member")
+    t.for_family = body.on
+    audit(s, user.username, "subscription_type", t.id, "for_family", after={"on": body.on})
     s.commit()
     return {"ok": True}

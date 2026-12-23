@@ -25,11 +25,11 @@ CATEGORIES = {"blood_group": "Blood group", "education": "Education", "professio
               "company_name": "Company", "kerala_district": "Kerala district", "interests": "Interests", "other_clubs": "Other clubs"}
 MANY = {"interests", "other_clubs"}  # several values in one field, separated by commas
 BLANK = "-"
-LABELS = {"member_number": "Member number", "old_member_number": "Old number", "cpr": "CPR", "whatsapp": "WhatsApp", "date_joined": "Date joined",
+LABELS = {"category": "Category", "main_member": "Main member", "member_number": "Member number", "old_member_number": "Old number", "cpr": "CPR", "whatsapp": "WhatsApp", "date_joined": "Date joined",
           "company_name": "Company", "status": "Status", "subscriptions": "Subscriptions", "paid_up_to": "Paid up to", "months_due": "Months due",
           "amount_due": "Amount due (BD)", "age": "Age", "spouse": "Spouse", "children": "Children", "vehicles": "Vehicles", "address_bahrain": "Bahrain address", "address_india": "India address",
           "emergency_bahrain": "Emergency contact Bahrain", "emergency_india": "Emergency contact India"}
-ORDER = ["member_number", "old_member_number", "title", "name", "status", "mobile", "whatsapp", "phone", "email", "subscriptions", "paid_up_to",
+ORDER = ["category", "member_number", "main_member", "old_member_number", "title", "name", "status", "mobile", "whatsapp", "phone", "email", "subscriptions", "paid_up_to",
          "months_due", "amount_due", "date_joined", "cpr", "date_of_birth", "age", "blood_group", "education", "profession", "designation", "company_name",
          "address_bahrain", "address_india", "kerala_district", "spouse", "children", "associate_member", "vehicles", "interests", "other_clubs",
          "emergency_bahrain", "emergency_india", "proposed_by", "seconded_by"]
@@ -37,6 +37,7 @@ assert set(ORDER) >= set(COLUMNS) | set(EXTRA)
 
 
 class Find(BaseModel):
+    who: Literal["member", "associate", "spouse", "child", "all"] = "member"
     q: str = Field("", max_length=200)
     status: Literal["", "active", "on_hold", "left"] = ""
     dues: Literal["", "clear", "due", "three"] = ""
@@ -62,34 +63,53 @@ def _age(dob: date | None, on: date) -> int | None:
     return dob and (on.year - dob.year) - ((on.month, on.day) < (dob.month, dob.day))
 
 
-def _load(s: Session) -> list[dict]:
+CATEGORY = {"member": "Member", "spouse": "Associate member (spouse)", "child": "Associate member (child)"}
+
+
+def _load(s: Session, who: str = "member") -> list[dict]:
     """All members with what the filters and the export need, using a few queries."""
     day = today()
     if apply_expired_holds(s, day):
         s.commit()
-    owed: dict[str, list] = {}
-    for x in dues(s, day, day, only_active=False):
-        o = owed.setdefault(x["member_number"], [0, 0])
+    owed: dict = {}  # a member's dues include the family's, because the member pays them; an associate shows only their own
+    for x, key in ((x, k) for x in dues(s, day, day, only_active=False) for k in {x["member_number"], x["family_id"]} if k is not None):
+        o = owed.setdefault(key, [0, 0])
         o[0], o[1] = max(o[0], x["months"]), o[1] + x["due"]
     paid = paid_dates(s)
-    subs: dict[int, dict] = {}
-    for member_id, person, code, name in s.execute(select(m.MemberSubscription.member_id, m.MemberSubscription.person, m.SubscriptionType.code, m.SubscriptionType.name)
-                                                   .join(m.SubscriptionType, m.SubscriptionType.id == m.MemberSubscription.type_id)):
-        subs.setdefault(member_id, {})[code] = name
-    photos = set(s.scalars(select(m.Photo.member_id).where(m.Photo.slot == "member")))
+    subs: dict = {}
+    for member_id, family_id, code, name, next_start in s.execute(select(
+            m.MemberSubscription.member_id, m.MemberSubscription.family_id, m.SubscriptionType.code, m.SubscriptionType.name, m.MemberSubscription.next_start)
+            .join(m.SubscriptionType, m.SubscriptionType.id == m.MemberSubscription.type_id).where(m.MemberSubscription.ended_on.is_(None))):
+        subs.setdefault(("F", family_id) if family_id else ("M", member_id), {})[code] = name
+    pictures = set(s.execute(select(m.Photo.member_id, m.Photo.slot)).all())
     cards = set(s.scalars(select(m.MemberCard.member_id)))
     family: dict[int, dict] = {}
-    for f in s.execute(select(m.FamilyMember.member_id, m.FamilyMember.relation, m.FamilyMember.name).where(m.FamilyMember.active)):
+    persons = s.scalars(select(m.FamilyMember).where(m.FamilyMember.active).order_by(m.FamilyMember.id)).all()
+    for f in persons:
         family.setdefault(f.member_id, {"spouse": [], "child": []})[f.relation].append(f.name)
     fields = [c for c in COLUMNS if c in m.Member.__table__.columns]
-    out = []
+    out, main = [], {}
     for r in s.execute(select(m.Member.id, m.Member.member_number, m.Member.status, m.Member.extra, *(getattr(m.Member, c) for c in fields))):
         extra, fam, o = r.extra or {}, family.get(r.id, {"spouse": [], "child": []}), owed.get(r.member_number, [0, 0])
         x = {c: getattr(r, c) for c in fields}
         x.update({k: extra.get(k) for k in EXTRA})
         x.update(id=r.id, member_number=r.member_number, status=r.status, months_due=o[0], amount_due=o[1], paid_up_to=paid.get(r.id),
-                 subs=subs.get(r.id, {}), age=_age(r.date_of_birth, day), photo=r.id in photos, card=r.id in cards, plates=plates_of(extra),
-                 spouse=", ".join(fam["spouse"]) or extra.get("spouse"), children=", ".join(fam["child"]) or extra.get("children"))
+                 subs=subs.get(("M", r.id), {}), age=_age(r.date_of_birth, day), photo=(r.id, "member") in pictures, card=r.id in cards, plates=plates_of(extra),
+                 spouse=", ".join(fam["spouse"]) or extra.get("spouse"), children=", ".join(fam["child"]) or extra.get("children"),
+                 key=f"M{r.id}", family_id=None, relation="member", category=CATEGORY["member"], main_member=None)
+        main[r.id] = x
+        if who in ("member", "all"):
+            out.append(x)
+    for f in persons if who != "member" else []:
+        if who not in ("all", "associate") and f.relation != who:
+            continue
+        top, o = main[f.member_id], owed.get(f.id, [0, 0])
+        x = dict.fromkeys(top)
+        x.update({k: getattr(f, k) for k in ("name", "date_of_birth", "cpr", "mobile", "whatsapp", "email", "blood_group", "education", "profession", "designation", "company_name")})
+        x.update(id=f.id, member_number=top["member_number"], old_member_number=top["old_member_number"], status=top["status"], address_bahrain=top["address_bahrain"],
+                 address_india=top["address_india"], kerala_district=top["kerala_district"], months_due=o[0], amount_due=o[1], paid_up_to=None, subs=subs.get(("F", f.id), {}),
+                 age=_age(f.date_of_birth, day), photo=(f.member_id, f"f{f.id}") in pictures, card=True, plates=[], key=f"F{f.id}", family_id=f.id, relation=f.relation,
+                 category=CATEGORY[f.relation], main_member=top["name"])
         out.append(x)
     return out
 
@@ -113,7 +133,7 @@ def _match(x: dict, f: Find, words: list[str], cpr: bool) -> bool:
     if f.has and not own[f.has] or f.missing and (own[f.missing] if f.missing in own else x[f.missing]):
         return False
     if words:
-        text = " ".join(str(x[k] or "") for k in ("member_number", "old_member_number", "name", "mobile", "whatsapp", "phone", "email", "company_name",
+        text = " ".join(str(x[k] or "") for k in ("member_number", "old_member_number", "name", "mobile", "whatsapp", "phone", "email", "company_name", "main_member",
                                                   "spouse", "children", *(["cpr"] if cpr else []))).lower()
         plates = " ".join(x["plates"]).lower()
         return all(w in text or clean_plate(w).lower() and clean_plate(w).lower() in plates for w in words)
@@ -144,7 +164,7 @@ def find(body: Find, user: m.User = Depends(require("members.view")), s: Session
         raise HTTPException(422, "Unknown filter")
     cpr, size = allowed(user.role, "members.edit"), 50
     words = body.q.lower().split()[:8]
-    rows = [x for x in _load(s) if _match(x, body, words, cpr)]
+    rows = [x for x in _load(s, body.who) if _match(x, body, words, cpr)]
     if body.sort == "amount_due":
         rows.sort(key=lambda x: (-x["amount_due"], x["name"]))
     elif body.sort == "member_number":
@@ -156,8 +176,8 @@ def find(body: Find, user: m.User = Depends(require("members.view")), s: Session
     exact = body.q.strip().lower()
     if exact:  # a full member number comes first
         rows.sort(key=lambda x: exact not in (x["member_number"].lower(), (x["old_member_number"] or "").lower()))
-    return {"total": len(rows), "amount_due": f"{sum(x['amount_due'] for x in rows):.3f}", "numbers": [x["member_number"] for x in rows], "size": size,
-            "rows": [{k: x[k] for k in ("member_number", "old_member_number", "name", "mobile", "status", "paid_up_to", "months_due")}
+    return {"total": len(rows), "amount_due": f"{sum(x['amount_due'] for x in rows):.3f}", "keys": [x["key"] for x in rows], "size": size,
+            "rows": [{k: x[k] for k in ("key", "family_id", "category", "main_member", "member_number", "old_member_number", "name", "mobile", "company_name", "status", "paid_up_to", "months_due")}
                      | {"amount_due": f"{x['amount_due']:.3f}", "subscriptions": list(x["subs"].values())} for x in rows[body.page * size:(body.page + 1) * size]]}
 
 
@@ -171,7 +191,7 @@ def columns(user: m.User = Depends(require("members.export")), s: Session = Depe
 
 
 class Export(BaseModel):
-    numbers: list[str] = Field(min_length=1, max_length=50000)
+    keys: list[str] = Field(min_length=1, max_length=50000)  # M12 for a member, F3 for an associate
     columns: list[str] = Field(min_length=1, max_length=60)
 
 
@@ -180,8 +200,8 @@ def export(body: Export, user: m.User = Depends(require("members.export")), s: S
     keep = [k for k in ORDER if k in body.columns and (k != "cpr" or allowed(user.role, "members.edit"))]
     if not keep:
         raise HTTPException(422, "Choose at least one column")
-    place = {n: i for i, n in enumerate(body.numbers)}  # the order on the screen
-    rows = sorted((x for x in _load(s) if x["member_number"] in place), key=lambda x: place[x["member_number"]])
+    place = {n: i for i, n in enumerate(body.keys)}  # the order on the screen
+    rows = sorted((x for x in _load(s, "all") if x["key"] in place), key=lambda x: place[x["key"]])
 
     def cell(x, k):
         if k == "subscriptions":

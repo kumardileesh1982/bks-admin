@@ -1,4 +1,4 @@
-"""Access control: who may enter, gates and cameras, the entry log, member card QR and event passes."""
+"""Access control: who may enter, gates and cameras, the entry log and member card QR."""
 import hashlib
 import io
 import re
@@ -12,8 +12,8 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 import segno
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
-from openpyxl import Workbook, load_workbook
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
@@ -26,7 +26,6 @@ from .api_photos import data_url
 from .api_members import get_member, today
 from .auth import require
 from .deps import get_db
-from .importer import _txt
 from .services import apply_expired_holds, audit
 
 router = APIRouter()
@@ -37,7 +36,7 @@ GATEWAY = Path(__file__).resolve().parent / "gateway"
 
 def _qr(text: str) -> Response:
     out = io.BytesIO()
-    segno.make(text).save(out, kind="svg", scale=8)
+    segno.make(text).save(out, kind="svg", scale=8, omitsize=True)
     return Response(out.getvalue(), media_type="image/svg+xml")
 
 
@@ -209,6 +208,8 @@ class Code(BaseModel):
 def _use_pass(p: m.EventPass, event: m.Event, test: bool) -> tuple[bool, str]:
     if p.status != "issued":
         return False, "Pass cancelled"
+    if event.cancelled:
+        return False, "Event cancelled"
     if event.day != today():
         return False, "Pass is for another date"
     if p.used and not event.reentry:
@@ -514,131 +515,3 @@ def _entry_who(s: Session, x: Entry) -> tuple[str, int | None, str | None]:
                 p.used = True
             return f"{p.name} (event pass)", None, plate
     return "Unknown" + (f" plate {plate}" if plate else f" card ending {x.card[-4:]}" if x.card else ""), None, plate
-
-
-# ---- events and passes ---------------------------------------------------
-class NewEvent(BaseModel):
-    name: str = Field(min_length=2, max_length=200)
-    day: date
-    pass_limit: int = Field(ge=1, le=10000)
-    approve_all: bool = False
-    reentry: bool = False
-
-
-class Registration(BaseModel):
-    name: str = Field(min_length=2, max_length=200)
-    mobile: str = Field(min_length=6, max_length=20)
-    persons: int = Field(ge=1, le=20)
-
-
-@router.get("/events")
-def events(user: m.User = Depends(require("events.manage")), s: Session = Depends(get_db)):
-    return [{"id": e.id, "name": e.name, "day": e.day, "pass_limit": e.pass_limit, "approve_all": e.approve_all,
-             "passes": [{"id": p.id, "name": p.name, "mobile": p.mobile, "persons": p.persons, "status": p.status,
-                         "code": p.code, "used": p.used}
-                        for p in s.scalars(select(m.EventPass).where(m.EventPass.event_id == e.id).order_by(m.EventPass.id))]}
-            for e in s.scalars(select(m.Event).order_by(m.Event.day.desc()).limit(20))]
-
-
-@router.post("/events", status_code=201)
-def add_event(body: NewEvent, user: m.User = Depends(require("events.manage")), s: Session = Depends(get_db)):
-    e = m.Event(**body.model_dump())
-    s.add(e)
-    s.flush()
-    audit(s, user.username, "event", e.id, "add")
-    s.commit()
-    return {"id": e.id}
-
-
-@router.post("/events/{event_id}/registrations", status_code=201)
-def register(event_id: int, body: Registration, user: m.User = Depends(require("events.manage")), s: Session = Depends(get_db)):
-    if s.get(m.Event, event_id) is None:
-        raise HTTPException(404, "Event not found")
-    if s.scalar(select(m.EventPass.id).where(m.EventPass.event_id == event_id, m.EventPass.mobile == body.mobile,
-                                              m.EventPass.status != "cancelled")):
-        raise HTTPException(409, "This mobile number is already registered")
-    s.add(m.EventPass(event_id=event_id, **body.model_dump()))
-    s.commit()
-    return {"ok": True}
-
-
-@router.post("/events/{event_id}/import")
-def import_registrations(event_id: int, file: UploadFile = File(...), user: m.User = Depends(require("events.manage")), s: Session = Depends(get_db)):
-    """Registrations from the Jotform Excel download. A mobile already registered is skipped, so the file can be uploaded again."""
-    if s.get(m.Event, event_id) is None:
-        raise HTTPException(404, "Event not found")
-    try:
-        rows = load_workbook(BytesIO(file.file.read(10 * 1024 * 1024)), read_only=True, data_only=True).active.iter_rows(values_only=True)
-        head = [str(c or "").strip().lower() for c in next(rows)]
-    except Exception:
-        raise HTTPException(422, "This is not an Excel (.xlsx) file")
-    find = lambda words: [i for i, h in enumerate(head) if any(w in h for w in words)]
-    names = find(["first name", "last name"]) or find(["name"])[:1]
-    mobile = find(["mobile", "phone", "whatsapp", "contact"])[:1]
-    count = [i for i in find(["person", "guest", "how many", "number of", "seats", "attending"]) if i not in names + mobile][:1]
-    if not names or not mobile:
-        raise HTTPException(422, "The file needs a name column and a mobile column")
-    seen = set(s.scalars(select(m.EventPass.mobile).where(m.EventPass.event_id == event_id, m.EventPass.status != "cancelled")))
-    added, already, problems = 0, 0, []
-    for n, row in enumerate(rows, start=2):
-        name = " ".join(filter(None, (_txt(row[i]) for i in names)))
-        number = "".join(c for c in (_txt(row[mobile[0]]) or "") if c.isdigit())
-        if not name and not number:
-            continue
-        number = "973" + number if len(number) == 8 else number
-        text = _txt(row[count[0]]) if count else "1"
-        persons = int(text) if text and text.isdigit() else 1 if not text else 0
-        if len(name) < 2 or not 6 <= len(number) <= 20 or not 1 <= persons <= 20:
-            problems.append(f"Row {n}: check the name, mobile and number of persons (1 to 20)")
-        elif number in seen:
-            already += 1
-        else:
-            seen.add(number)
-            s.add(m.EventPass(event_id=event_id, name=name[:200], mobile=number, persons=persons))
-            added += 1
-    audit(s, user.username, "event", event_id, "import", after={"added": added})
-    s.commit()
-    return {"added": added, "already": already, "problems": problems}
-
-
-def _issue(s: Session, p: m.EventPass):
-    event = s.get(m.Event, p.event_id)
-    issued = s.scalars(select(m.EventPass.id).where(m.EventPass.event_id == event.id, m.EventPass.status == "issued")).all()
-    if len(issued) >= event.pass_limit:
-        raise HTTPException(409, "The pass limit for this event is reached")
-    p.status, p.code = "issued", p.code or new_code("E")
-    s.flush()
-
-
-@router.post("/events/{event_id}/issue-all")
-def issue_all(event_id: int, user: m.User = Depends(require("passes.issue")), s: Session = Depends(get_db)):
-    event = s.get(m.Event, event_id)
-    if event is None or not event.approve_all:
-        raise HTTPException(409, "This event needs each registration to be approved")
-    rows = s.scalars(select(m.EventPass).where(m.EventPass.event_id == event_id, m.EventPass.status == "pending")).all()
-    for p in rows:
-        _issue(s, p)
-    audit(s, user.username, "event", event_id, "issue_all", after={"count": len(rows)})
-    s.commit()
-    return {"issued": len(rows)}
-
-
-@router.post("/passes/{pass_id}/{action}")
-def pass_action(pass_id: int, action: str, user: m.User = Depends(require("passes.issue")), s: Session = Depends(get_db)):
-    p = s.get(m.EventPass, pass_id)
-    if p is None or action not in ("issue", "cancel"):
-        raise HTTPException(404, "Not found")
-    if action == "issue":
-        _issue(s, p)
-    else:
-        p.status = "cancelled"
-    audit(s, user.username, "event_pass", p.id, action)
-    s.commit()
-    return {"status": p.status}
-
-
-@router.get("/public/pass/{code}")
-def public_pass(code: str, s: Session = Depends(get_db)):
-    if not s.scalar(select(m.EventPass.id).where(m.EventPass.code == code, m.EventPass.status == "issued")):
-        raise HTTPException(404, "Pass not found")
-    return _qr(code)

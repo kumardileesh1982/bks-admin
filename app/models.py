@@ -59,6 +59,7 @@ class SubscriptionType(Base):
     code: Mapped[str] = mapped_column(String(30), unique=True)
     name: Mapped[str] = mapped_column(String(100))
     requires_membership: Mapped[bool] = mapped_column(Boolean, default=False)
+    for_family: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")  # associate members may take it (never Membership)
     charges: Mapped[list["ChargeType"]] = relationship(back_populates="type", order_by="ChargeType.sort")
 
 
@@ -89,6 +90,8 @@ class MemberSubscription(Base):
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
     type_id: Mapped[int] = mapped_column(ForeignKey("subscription_types.id"))
     person: Mapped[str] = mapped_column(String(200), default="", server_default="")  # "" means the member
+    family_id: Mapped[int | None] = mapped_column(Integer)  # the spouse or child it is for
+    ended_on: Mapped[date | None] = mapped_column(Date)  # no new period starts after this day
     anchor_day: Mapped[int] = mapped_column(Integer)
     next_start: Mapped[date] = mapped_column(Date)  # start of the next period to be created
     member: Mapped[Member] = relationship(back_populates="subscriptions")
@@ -124,6 +127,7 @@ class PeriodLine(Base):
     period_id: Mapped[int] = mapped_column(ForeignKey("periods.id"))
     charge_name: Mapped[str] = mapped_column(String(100))
     amount: Mapped[Decimal] = mapped_column(Money)
+    waived: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # only this charge is waived
 
 
 class Payment(Base):
@@ -139,6 +143,13 @@ class Payment(Base):
     reverses_id: Mapped[int | None] = mapped_column(ForeignKey("payments.id"))
     reason: Mapped[str | None] = mapped_column(String(300))
     created_by: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(15), default="subscription", server_default="subscription")  # subscription, general or desk
+    party_id: Mapped[int | None] = mapped_column(Integer)
+    about: Mapped[str | None] = mapped_column(String(300))  # on account of
+    vat: Mapped[Decimal | None] = mapped_column(Money)  # general receipts: the VAT inside the amount
+    reference: Mapped[str | None] = mapped_column(String(100))  # cheque or transfer number
+    desk_id: Mapped[int | None] = mapped_column(Integer)
+    settlement_id: Mapped[int | None] = mapped_column(Integer)
     allocations: Mapped[list["Allocation"]] = relationship()
 
 
@@ -160,7 +171,8 @@ class Waiver(Base):
     status: Mapped[str] = mapped_column(String(10), default="pending")  # pending, approved, rejected
     large: Mapped[bool] = mapped_column(Boolean, default=False)
     period_ids: Mapped[list] = mapped_column(JSON)
-    kind: Mapped[str] = mapped_column(String(10), default="months", server_default="months")  # months or restart
+    kind: Mapped[str] = mapped_column(String(10), default="months", server_default="months")  # months, charges or restart
+    charges: Mapped[list | None] = mapped_column(JSON)  # charges only: the names of the charges
     subscription_id: Mapped[int | None] = mapped_column(Integer)  # restart only
     restart_date: Mapped[date | None] = mapped_column(Date)  # restart only
     decided_note: Mapped[str | None] = mapped_column(String(300))  # why it was refused
@@ -229,6 +241,15 @@ class Event(Base):
     pass_limit: Mapped[int] = mapped_column(Integer)
     approve_all: Mapped[bool] = mapped_column(Boolean)
     reentry: Mapped[bool] = mapped_column(Boolean)
+    venue: Mapped[str | None] = mapped_column(String(100))
+    starts: Mapped[str | None] = mapped_column(String(5))  # 18:00
+    ends: Mapped[str | None] = mapped_column(String(5))
+    crowd: Mapped[int | None] = mapped_column(Integer)
+    facilities: Mapped[list | None] = mapped_column(JSON)
+    public: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    needs_pass: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    cancelled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    note: Mapped[str | None] = mapped_column(String(500))
 
 
 class EventPass(Base):
@@ -345,6 +366,15 @@ class FamilyMember(Base):
     exception_reason: Mapped[str | None] = mapped_column(String(300))  # child aged 18 or over
     code: Mapped[str] = mapped_column(String(40), unique=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    cpr: Mapped[str | None] = mapped_column(String(20))
+    mobile: Mapped[str | None] = mapped_column(String(20))
+    whatsapp: Mapped[str | None] = mapped_column(String(20))
+    email: Mapped[str | None] = mapped_column(String(200))
+    blood_group: Mapped[str | None] = mapped_column(String(5))
+    education: Mapped[str | None] = mapped_column(String(50))
+    profession: Mapped[str | None] = mapped_column(String(100))
+    designation: Mapped[str | None] = mapped_column(String(100))
+    company_name: Mapped[str | None] = mapped_column(String(200))
 
 
 class MemberLogin(Base):
@@ -373,3 +403,224 @@ class Photo(Base):
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), primary_key=True)
     slot: Mapped[str] = mapped_column(String(20), primary_key=True)  # member, associate or f<family id>
     data: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class ListItem(Base):
+    """Choices the admin sets up: venues, facilities, invoice types, professions, required fields and so on."""
+    __tablename__ = "list_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40), index=True)
+    value: Mapped[str] = mapped_column(String(200))
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Party(Base):
+    """A company, organisation or person that is not a member: pays invoices, sponsors offers, or is paid."""
+    __tablename__ = "parties"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(15))  # company, organisation or person
+    name: Mapped[str] = mapped_column(String(200))
+    cr_number: Mapped[str | None] = mapped_column(String(30))
+    vat_number: Mapped[str | None] = mapped_column(String(30))
+    contact: Mapped[str | None] = mapped_column(String(200))
+    mobile: Mapped[str | None] = mapped_column(String(20))
+    email: Mapped[str | None] = mapped_column(String(200))
+    address: Mapped[str | None] = mapped_column(String(300))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    provider_key: Mapped[str | None] = mapped_column(String(64), unique=True)  # opens the privilege check page
+
+
+class Contract(Base):
+    """A recurring charge, such as a signboard. Each period becomes a bill when it starts."""
+    __tablename__ = "contracts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    party_id: Mapped[int | None] = mapped_column(ForeignKey("parties.id"))
+    member_id: Mapped[int | None] = mapped_column(ForeignKey("members.id"))
+    invoice_type: Mapped[str] = mapped_column(String(100))
+    title: Mapped[str] = mapped_column(String(200))
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    every_months: Mapped[int] = mapped_column(Integer)
+    amount: Mapped[Decimal] = mapped_column(Money)  # for one period, before VAT
+    vat_percent: Mapped[int] = mapped_column(Integer)
+    auto_invoice: Mapped[bool] = mapped_column(Boolean, default=False)
+    made: Mapped[int] = mapped_column(Integer, default=0)  # periods already turned into bills
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Bill(Base):
+    """Money owed other than subscriptions. It becomes an invoice when it gets a number."""
+    __tablename__ = "bills"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[str | None] = mapped_column(String(30), unique=True)
+    invoice_type: Mapped[str] = mapped_column(String(100))
+    party_id: Mapped[int | None] = mapped_column(ForeignKey("parties.id"))
+    member_id: Mapped[int | None] = mapped_column(ForeignKey("members.id"))
+    event_id: Mapped[int | None] = mapped_column(ForeignKey("events.id"))
+    contract_id: Mapped[int | None] = mapped_column(ForeignKey("contracts.id"))
+    period_from: Mapped[date | None] = mapped_column(Date)
+    period_to: Mapped[date | None] = mapped_column(Date)
+    issue_date: Mapped[date | None] = mapped_column(Date)
+    due_date: Mapped[date] = mapped_column(Date)
+    lines: Mapped[list] = mapped_column(JSON)  # text, quantity, rate, amount, vat_percent, vat
+    untaxed: Mapped[Decimal] = mapped_column(Money)
+    vat: Mapped[Decimal] = mapped_column(Money)
+    total: Mapped[Decimal] = mapped_column(Money)
+    note: Mapped[str | None] = mapped_column(String(500))
+    cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
+    cancel_reason: Mapped[str | None] = mapped_column(String(300))
+    created_by: Mapped[str] = mapped_column(String(100))
+    paid: Mapped[list["BillAllocation"]] = relationship()
+
+
+class BillAllocation(Base):
+    __tablename__ = "bill_allocations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    payment_id: Mapped[int] = mapped_column(ForeignKey("payments.id"))
+    bill_id: Mapped[int] = mapped_column(ForeignKey("bills.id"), index=True)
+    amount: Mapped[Decimal] = mapped_column(Money)  # negative on a reversal
+
+
+class Voucher(Base):
+    """Money paid out."""
+    __tablename__ = "vouchers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[str] = mapped_column(String(30), unique=True)
+    pay_to: Mapped[str] = mapped_column(String(200))
+    party_id: Mapped[int | None] = mapped_column(ForeignKey("parties.id"))
+    about: Mapped[str] = mapped_column(String(300))
+    amount: Mapped[Decimal] = mapped_column(Money)
+    method: Mapped[str] = mapped_column(String(20))
+    reference: Mapped[str | None] = mapped_column(String(100))
+    paid_on: Mapped[date] = mapped_column(Date)
+    cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
+    cancel_reason: Mapped[str | None] = mapped_column(String(300))
+    created_by: Mapped[str] = mapped_column(String(100))
+
+
+class Desk(Base):
+    __tablename__ = "desks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Settlement(Base):
+    """A desk hands its collection to the office."""
+    __tablename__ = "settlements"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    desk_id: Mapped[int] = mapped_column(ForeignKey("desks.id"))
+    day: Mapped[date] = mapped_column(Date)
+    total: Mapped[Decimal] = mapped_column(Money)
+    by_method: Mapped[dict] = mapped_column(JSON)
+    created_by: Mapped[str] = mapped_column(String(100))
+
+
+class Offer(Base):
+    __tablename__ = "offers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id"))
+    kind: Mapped[str] = mapped_column(String(15))  # discount, privilege or free
+    title: Mapped[str] = mapped_column(String(200))
+    terms: Mapped[str | None] = mapped_column(String(500))
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    claim: Mapped[str] = mapped_column(String(10))  # scan (provider checks) or show (card only)
+    open_to: Mapped[str] = mapped_column(String(40))  # members, family, or a subscription code
+    limit_count: Mapped[int] = mapped_column(Integer, default=0)  # for one person; 0 is no limit
+    limit_every: Mapped[str] = mapped_column(String(10), default="month")  # day, week, month, year or total
+    total_limit: Mapped[int] = mapped_column(Integer, default=0)  # for everyone together; 0 is no limit
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class OfferUse(Base):
+    __tablename__ = "offer_uses"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    offer_id: Mapped[int] = mapped_column(ForeignKey("offers.id"), index=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
+    family_id: Mapped[int | None] = mapped_column(ForeignKey("family_members.id"))
+    day: Mapped[date] = mapped_column(Date)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class PrivilegeCode(Base):
+    """The number and QR on a member's screen. A new one is made every minute, so a photo of it is of no use."""
+    __tablename__ = "privilege_codes"
+    code: Mapped[str] = mapped_column(String(6), primary_key=True)
+    token: Mapped[str] = mapped_column(String(40), unique=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
+    family_id: Mapped[int | None] = mapped_column(ForeignKey("family_members.id"))
+    expires: Mapped[int] = mapped_column(Integer)  # unix seconds
+    party_id: Mapped[int | None] = mapped_column(Integer)  # the provider that checked it
+
+
+class Picture(Base):
+    """Offer posters and event brochures (JPEG)."""
+    __tablename__ = "pictures"
+    kind: Mapped[str] = mapped_column(String(10), primary_key=True)  # offer or event
+    owner_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class MessageText(Base):
+    """A message text the admin changed. Texts that were never changed come from messaging.TEXTS."""
+    __tablename__ = "message_texts"
+    key: Mapped[str] = mapped_column(String(20), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(String(3000))
+
+
+class Message(Base):
+    """One message to one person. A due reminder is written only when it is sent, with the amount of that moment."""
+    __tablename__ = "messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    channel: Mapped[str] = mapped_column(String(10))  # email, whatsapp or sms
+    kind: Mapped[str] = mapped_column(String(20))  # due, receipt, welcome, code, library, test
+    to: Mapped[str] = mapped_column(String(200))
+    member_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    subject: Mapped[str | None] = mapped_column(String(200))
+    body: Mapped[str | None] = mapped_column(String(3000))
+    status: Mapped[str] = mapped_column(String(10), index=True)  # queued, sent, failed, skipped or stopped
+    note: Mapped[str | None] = mapped_column(String(300))
+    created: Mapped[date] = mapped_column(Date)
+    sent_day: Mapped[date | None] = mapped_column(Date, index=True)
+    created_by: Mapped[str] = mapped_column(String(100))
+
+
+class TallyLedger(Base):
+    """Which Tally ledger each charge, invoice type, desk service and payment method belongs to."""
+    __tablename__ = "tally_ledgers"
+    key: Mapped[str] = mapped_column(String(250), primary_key=True)
+    ledger: Mapped[str] = mapped_column(String(200))
+
+
+class Notice(Base):
+    """An announcement for the member app and the hall screens."""
+    __tablename__ = "notices"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str | None] = mapped_column(String(1000))
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+
+
+class Display(Base):
+    """A hall or room screen that plays the slideshow by itself. The key is part of its private address."""
+    __tablename__ = "displays"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    key: Mapped[str] = mapped_column(String(64), unique=True)
+    config: Mapped[dict] = mapped_column(JSON)
+    seen: Mapped[int | None] = mapped_column(Integer)  # unix seconds
+
+
+class Problem(Base):
+    """A problem a member reported from the app, with the dues shown at that moment."""
+    __tablename__ = "problems"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(Integer, index=True)
+    day: Mapped[date] = mapped_column(Date)
+    text: Mapped[str] = mapped_column(String(1000))
+    shown: Mapped[dict | None] = mapped_column(JSON)
+    answer: Mapped[str | None] = mapped_column(String(1000))
+    answered_by: Mapped[str | None] = mapped_column(String(100))

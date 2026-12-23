@@ -141,7 +141,7 @@ def clear(body: Confirm, user: m.User = Depends(require("users.manage")), s: Ses
     if body.confirm != "DELETE TEST DATA":
         raise HTTPException(422, "Type DELETE TEST DATA to confirm")
     s.execute(update(m.Payment).values(reverses_id=None))
-    for table in (m.Allocation, m.Payment, m.WaiverApproval, m.Waiver, m.PeriodLine, m.Period,
+    for table in (m.Message, m.Problem, m.OfferUse, m.PrivilegeCode, m.BillAllocation, m.Bill, m.Contract, m.Allocation, m.Payment, m.Settlement, m.Voucher, m.WaiverApproval, m.Waiver, m.PeriodLine, m.Period,
                   m.MemberSubscription, m.MemberStatusEvent,
                   m.AccessOverride, m.FamilyOverride, m.MemberCard, m.Loan, m.LibraryReceipt, m.LibraryGuest, m.FamilyMember, m.MemberLogin, m.Photo):
         s.execute(delete(table))

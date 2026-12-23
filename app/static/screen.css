@@ -1,0 +1,26 @@
+/* The second screen and the hall slideshow. Sizes follow the screen, so they read well from far away. */
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;background:#143F3B;color:#fff;overflow:hidden}
+#fs{position:fixed;right:16px;bottom:16px;padding:10px 16px;border-radius:8px;border:1px solid #7FB5AE;background:#143F3B;color:#fff;font:inherit;cursor:pointer}[hidden]{display:none!important}
+main{height:100vh;padding:4vmin}h1{margin:0;font-size:clamp(28px,6vmin,76px);line-height:1.1;text-wrap:balance}h2{font-size:clamp(16px,2.6vmin,32px);margin:2.4vmin 0 1.2vmin;color:#143F3B}
+.home{display:grid;place-content:center;justify-items:center;text-align:center;gap:2vmin}.home img{height:26vmin;border-radius:2vmin}.home p{font-size:3.4vmin;color:#D7E8E5;margin:0}
+.bill{display:flex;gap:4vmin;align-items:stretch;justify-content:center}
+.bill section{background:#fff;color:#1B1F23;border-radius:2vmin;padding:4.5vmin;flex:1.5;max-width:120vmin;font-size:clamp(16px,3vmin,38px);overflow:hidden;align-self:center}
+.bill .mu{color:#566069;margin:.6vmin 0}.bill table{width:100%;border-collapse:collapse;margin:2.4vmin 0}.bill td{padding:1.1vmin 0;border-bottom:1px solid #DDE1DD}.bill td:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bill .total td{font-size:1.4em;font-weight:700;border:0;padding-top:2vmin}
+.bill aside{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2vmin;text-align:center;font-size:clamp(16px,2.8vmin,34px)}.bill aside img{width:min(48vmin,34vw);background:#fff;padding:2vmin;border-radius:2vmin}.bill aside span{color:#D7E8E5}
+.review{background:#fff;color:#1B1F23;font-size:clamp(14px,2.4vmin,30px);display:flex;flex-direction:column;overflow:auto}
+.review header{display:flex;justify-content:space-between;color:#566069;margin-bottom:2vmin}.review .who{display:flex;gap:3vmin;align-items:center}.review .who p{margin:1vmin 0 0;color:#566069}
+.review img,.review i{object-fit:cover;border-radius:1.4vmin;background:#E4F0ED;color:#143F3B;display:grid;place-items:center;font-style:normal;font-weight:700;flex:none}.review .who>img,.review .who>i{width:20vmin;height:23vmin;font-size:9vmin}
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2vmin 3vmin;margin-top:3vmin}.facts span,.fam span{display:block;color:#566069;font-size:.8em}.facts b{overflow-wrap:anywhere}
+.fam{display:flex;flex-wrap:wrap;gap:2.4vmin}.fam div{width:16vmin}.fam img,.fam i{width:16vmin;height:16vmin;font-size:6vmin;margin-bottom:.8vmin}.fam b{display:block;overflow-wrap:anywhere}
+.due{display:flex;flex-wrap:wrap;gap:1vmin 3vmin;align-items:center;background:#E3F3E8;color:#17613A;border-radius:1.4vmin;padding:2vmin 2.6vmin}.due.late{background:#FBE4E4;color:#9A1F1F}.due strong{font-size:1.5em}
+.slide{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5vmin;align-items:center;padding:6vmin 6vmin 11vmin;animation:in .7s ease-out}
+.slide.no{grid-template-columns:1fr;text-align:center;justify-items:center}.slide.no h1{font-size:clamp(32px,9vmin,130px)}
+.slide .pic{width:100%;height:80vh;object-fit:contain}.slide .kind{color:#F2C94C;font-size:clamp(16px,3vmin,40px);font-weight:600;margin:0 0 1.5vmin}
+.slide h1{font-size:clamp(30px,8vmin,110px)}.slide p{font-size:clamp(18px,3.6vmin,50px);line-height:1.35;margin:2.4vmin 0 0;color:#D7E8E5;white-space:pre-line}.slide p b{color:#fff}
+.slide.logo{grid-template-columns:1fr;justify-items:center;text-align:center;align-content:center}.slide.logo .pic{height:52vh;width:auto;max-width:80vw;background:#fff;padding:4vmin;border-radius:2vmin}
+#foot{position:fixed;left:0;right:0;bottom:0;height:8vmin;display:flex;align-items:center;gap:2vmin;padding:0 4vmin;background:#0E2F2C;font-size:clamp(14px,2.4vmin,30px)}#foot img{height:6vmin;border-radius:.6vmin}#foot span{margin-left:auto}
+@keyframes in{from{opacity:0;transform:translateX(2vw)}}@media(prefers-reduced-motion:reduce){.slide{animation:none}}
+@media(max-aspect-ratio:1/1){.slide{grid-template-columns:1fr;align-content:center}.slide .pic{height:46vh}.bill{flex-direction:column}.facts{grid-template-columns:1fr 1fr}}
+#foot~#fs{bottom:auto;top:16px}

@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from . import models as m
@@ -53,7 +53,7 @@ def _rate_on(charge: m.ChargeType, on: date) -> Decimal:
 
 
 def period_total(p: m.Period) -> Decimal:
-    return money(sum((l.amount for l in p.lines), ZERO) + p.vat)
+    return money(sum((l.amount for l in p.lines if not l.waived), ZERO) + p.vat)
 
 
 def balance(p: m.Period) -> Decimal:
@@ -77,6 +77,8 @@ def _new_period(s: Session, sub: m.MemberSubscription, flush: bool = True) -> m.
 
 def accrue(s: Session, sub: m.MemberSubscription, as_of: date):
     """Create every period that has started by as_of. Safe to call again and again."""
+    if sub.ended_on:
+        as_of = min(as_of, sub.ended_on)
     if sub.next_start > as_of:
         return
     s.flush()
@@ -87,11 +89,12 @@ def accrue(s: Session, sub: m.MemberSubscription, as_of: date):
 
 def accrue_all(s: Session, as_of: date):
     """The same for every subscription, saved in one go."""
-    late = select(m.MemberSubscription).where(m.MemberSubscription.next_start <= as_of).options(
+    late = select(m.MemberSubscription).where(m.MemberSubscription.next_start <= as_of, or_(
+        m.MemberSubscription.ended_on.is_(None), m.MemberSubscription.next_start <= m.MemberSubscription.ended_on)).options(
         selectinload(m.MemberSubscription.type).selectinload(m.SubscriptionType.charges).selectinload(m.ChargeType.rates)
     ).with_for_update(of=m.MemberSubscription)
     for sub in s.scalars(late).all():
-        while sub.next_start <= as_of:
+        while sub.next_start <= (min(as_of, sub.ended_on) if sub.ended_on else as_of):
             _new_period(s, sub, flush=False)
     s.flush()
 
@@ -102,6 +105,10 @@ def unpaid_periods(sub: m.MemberSubscription) -> list[m.Period]:
 
 def ensure_unpaid_periods(s: Session, sub: m.MemberSubscription, n: int):
     while len(unpaid_periods(sub)) < n:
+        if sub.ended_on and sub.next_start > sub.ended_on:
+            if unpaid_periods(sub):
+                return  # only what is left can be paid
+            raise BillingError(f"{sub.label} has ended and nothing is due")
         _new_period(s, sub)
 
 
@@ -120,16 +127,18 @@ def outstanding(s: Session, member: m.Member, as_of: date) -> dict:
 
 # ---- members and subscriptions -------------------------------------------
 def add_subscription(s: Session, member: m.Member, code: str, next_start: date, who: str, anchor_day: int | None = None,
-                     person: str = ""):
+                     family: m.FamilyMember | None = None):
     t = s.scalar(select(m.SubscriptionType).where(m.SubscriptionType.code == code))
     if t is None:
         raise BillingError(f"Unknown subscription {code}")
+    if family and (code == "membership" or not t.for_family):
+        raise BillingError(f"Associate members (spouse and children) cannot take {t.name}")
     if t.requires_membership and not any(x.type.code == "membership" and not x.person for x in member.subscriptions):
         raise BillingError(f"{t.name} needs an active Membership")
-    sub = m.MemberSubscription(member=member, type=t, person=person, next_start=next_start, anchor_day=anchor_day or next_start.day)
+    sub = m.MemberSubscription(member=member, type=t, person=family.name if family else "", family_id=family.id if family else None, next_start=next_start, anchor_day=anchor_day or next_start.day)
     s.add(sub)
     s.flush()
-    audit(s, who, "subscription", sub.id, "add", after={"member": member.member_number, "type": code, "next_start": str(next_start)})
+    audit(s, who, "subscription", sub.id, "add", after={"member": member.member_number, "type": code, "for": family.name if family else "member", "next_start": str(next_start)})
     return sub
 
 
@@ -200,12 +209,16 @@ def reverse_payment(s: Session, payment: m.Payment, reason: str, who: str, on: d
     if payment.reverses_id or s.scalar(select(m.Payment).where(m.Payment.reverses_id == payment.id)):
         raise BillingError("This payment is already reversed, or is itself a reversal")
     rev = m.Payment(member_id=payment.member_id, amount=-payment.amount, method=payment.method, paid_on=on or payment.paid_on,
-                    receipt_no=payment.receipt_no + "-R", reverses_id=payment.id, reason=reason, created_by=who)
+                    receipt_no=payment.receipt_no + "-R", reverses_id=payment.id, reason=reason, created_by=who, kind=payment.kind,
+                    payer_name=payment.payer_name, party_id=payment.party_id, about=payment.about, reference=payment.reference, desk_id=payment.desk_id,
+                    vat=-payment.vat if payment.vat is not None else None)
     s.add(rev)
     s.flush()
     for a in list(payment.allocations):
         period = s.get(m.Period, a.period_id)  # keep a reference while adding to it
         period.allocations.append(m.Allocation(payment_id=rev.id, amount=-a.amount))
+    for a in s.scalars(select(m.BillAllocation).where(m.BillAllocation.payment_id == payment.id)).all():
+        s.add(m.BillAllocation(payment_id=rev.id, bill_id=a.bill_id, amount=-a.amount))
     s.flush()
     audit(s, who, "payment", payment.id, "reverse", after={"reversal": rev.id, "reason": reason})
     return rev
@@ -217,7 +230,7 @@ def _before_restart(sub: m.MemberSubscription, day: date) -> list[m.Period]:
 
 
 def request_waiver(s: Session, member: m.Member, period_ids: list[int], reason: str, committee_ref: str, who: str,
-                   large_months: int = 6, restart: tuple[m.MemberSubscription, date] | None = None) -> m.Waiver:
+                   large_months: int = 6, restart: tuple[m.MemberSubscription, date] | None = None, charges: list[str] | None = None) -> m.Waiver:
     if restart:
         sub, day = restart
         if sub.member_id != member.id:
@@ -228,15 +241,42 @@ def request_waiver(s: Session, member: m.Member, period_ids: list[int], reason: 
         open_ids = {p.id for sub in member.subscriptions for p in unpaid_periods(sub)}
         if not period_ids or not set(period_ids) <= open_ids:
             raise BillingError("Choose unpaid months of this member")
+        if charges is not None:
+            _check_charges(s, period_ids, charges)
     if s.scalar(select(m.Waiver.id).where(m.Waiver.member_id == member.id, m.Waiver.status == "pending").limit(1)):
         raise BillingError("This member already has a waive off waiting for approval")
     w = m.Waiver(member_id=member.id, reason=reason, committee_ref=committee_ref, requested_by=who, status="pending",
-                 large=len(period_ids) > large_months, period_ids=list(period_ids), kind="restart" if restart else "months",
+                 large=len(period_ids) > large_months, period_ids=list(period_ids), kind="restart" if restart else "months" if charges is None else "charges", charges=charges,
                  subscription_id=restart[0].id if restart else None, restart_date=restart[1] if restart else None)
     s.add(w)
     s.flush()
     audit(s, who, "waiver", w.id, "request", after={"member": member.member_number, "kind": w.kind, "periods": len(period_ids), "large": w.large})
     return w
+
+
+def _check_charges(s: Session, period_ids: list[int], charges: list[str]):
+    """Only some charges: something must stay, and nothing already paid may be waived."""
+    for pid in period_ids:
+        p = s.get(m.Period, pid)
+        chosen, rest = [x for x in p.lines if not x.waived and x.charge_name in charges], [x for x in p.lines if not x.waived and x.charge_name not in charges]
+        when = f"{p.start_date:%d/%m/%Y}"
+        if not chosen:
+            raise BillingError(f"The month from {when} does not have the chosen charge")
+        if not rest:
+            raise BillingError("All charges are chosen. Use Waive months.")
+        left = money(sum((x.amount for x in rest), ZERO))
+        if sum((a.amount for a in p.allocations), ZERO) > left + money(left * VAT_RATE):
+            raise BillingError(f"Too much is already paid for the month from {when}")
+
+
+def _apply_charges(s: Session, w: m.Waiver):
+    open_ids = [pid for pid in w.period_ids if balance(s.get(m.Period, pid)) > ZERO]  # a month paid in the meantime stays paid
+    _check_charges(s, open_ids, w.charges)
+    for pid in open_ids:
+        p = s.get(m.Period, pid)
+        for x in p.lines:
+            x.waived = x.waived or x.charge_name in w.charges
+        p.vat = money(sum((x.amount for x in p.lines if not x.waived), ZERO) * VAT_RATE)
 
 
 def _check_restart(sub: m.MemberSubscription, day: date):
@@ -275,6 +315,8 @@ def approve_waiver(s: Session, w: m.Waiver, approver: str, role: str):
     if ok:
         if w.kind == "restart":
             _apply_restart(s, w)
+        elif w.kind == "charges":
+            _apply_charges(s, w)
         else:
             for pid in w.period_ids:
                 p = s.get(m.Period, pid)
@@ -293,12 +335,17 @@ def reject_waiver(s: Session, w: m.Waiver, who: str, role: str, note: str):
     audit(s, who, "waiver", w.id, "reject", after={"note": note})
 
 
+def next_number(s: Session, column, prefix: str, on: date) -> str:
+    """One running number per year, such as BKS-2026-000123. On PostgreSQL two desks wait for each other here."""
+    start = f"{prefix}-{on.year}-"
+    if s.get_bind().dialect.name == "postgresql":
+        s.execute(text("select pg_advisory_xact_lock(hashtext(:k))"), {"k": start})
+    last = s.scalar(select(column).where(column.like(start + "%")).order_by(column.desc()).limit(1))
+    return f"{start}{(int(last.split('-')[2]) + 1 if last else 1):06d}"
+
+
 def next_receipt_no(s: Session, on: date) -> str:
-    """BKS-2026-000123: one running number per year. The unique column stops any clash."""
-    prefix = f"BKS-{on.year}-"
-    last = s.scalar(select(m.Payment.receipt_no).where(m.Payment.receipt_no.like(prefix + "%"))
-                    .order_by(m.Payment.receipt_no.desc()).limit(1))
-    return f"{prefix}{(int(last.split('-')[2]) + 1 if last else 1):06d}"
+    return next_number(s, m.Payment.receipt_no, "BKS", on)
 
 
 def preview_payment(s: Session, member: m.Member, months: int, codes: list[str] | None) -> dict:
@@ -311,7 +358,7 @@ def preview_payment(s: Session, member: m.Member, months: int, codes: list[str] 
         ensure_unpaid_periods(s, sub, months)
         for p in unpaid_periods(sub)[:months]:
             periods.append({"subscription": sub.key, "start": p.start_date, "end": p.end_date, "amount_due": str(balance(p))})
-            for l in p.lines:
+            for l in (x for x in p.lines if not x.waived):
                 lines[l.charge_name] = money(lines.get(l.charge_name, ZERO) + l.amount)
             vat = money(vat + p.vat)
             due = money(due + balance(p))

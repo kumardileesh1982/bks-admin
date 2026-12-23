@@ -108,8 +108,8 @@ def test_receipt_email(desk, monkeypatch):
 def test_library_login_cannot_reach_member_lists(desk):
     client, Session, h, ids = desk
     assert client.post("/members/find", json={}, headers=h("lib")).status_code == 403
-    assert client.post("/members/export", json={"numbers": ["10001"], "columns": ["name"]}, headers=h("lib")).status_code == 403
-    assert client.post("/members/export", json={"numbers": ["10001"], "columns": ["name"]}, headers=h("clerk")).status_code == 403
+    assert client.post("/members/export", json={"keys": ["M1"], "columns": ["name"]}, headers=h("lib")).status_code == 403
+    assert client.post("/members/export", json={"keys": ["M1"], "columns": ["name"]}, headers=h("clerk")).status_code == 403
 
 
 @pytest.fixture
@@ -135,13 +135,13 @@ def people(env):
 def test_member_filters(people):
     client, h, find, gs, clerk = people
     r = find()
-    assert r["total"] == 60 and len(r["rows"]) == 50 and len(r["numbers"]) == 60 and len(find(page=1)["rows"]) == 10
+    assert r["total"] == 60 and len(r["rows"]) == 50 and len(r["keys"]) == 60 and len(find(page=1)["rows"]) == 10
     assert find(status="left")["total"] == 1
     assert find(dues="due")["total"] == 30 and find(dues="three")["total"] == 30 and find(dues="clear")["total"] == 30
     assert find(pick={"profession": "ENGINEER"})["total"] == 40  # capital letters do not matter
     assert find(pick={"interests": "sports"})["total"] == 15
     assert find(pick={"blood_group": "-"})["total"] == 30 and find(pick={"blood_group": "O+", "profession": "Doctor"})["total"] == 10
-    assert find(q="little one")["numbers"] == ["100"] and find(q="123456")["numbers"] == ["105"] and find(q="member 07")["total"] == 1
+    assert find(q="little one")["rows"][0]["member_number"] == "100" and find(q="123456")["rows"][0]["member_number"] == "105" and find(q="member 07")["total"] == 1
     assert find(has="children")["total"] == 1 and find(missing="email")["total"] == 60
     assert find(age_from=20, age_to=24)["total"] == 5
     assert find(subscription="badminton")["total"] == 0 and find(subscription="no:badminton")["total"] == 60
@@ -154,7 +154,7 @@ def test_member_filters(people):
 
 def test_member_export_and_who_may(people):
     client, h, find, gs, clerk = people
-    body = {"numbers": ["105", "100"], "columns": ["name", "cpr", "amount_due", "children"]}
+    body = {"keys": ["M6", "M1"], "columns": ["name", "cpr", "amount_due", "children"]}
     ws = load_workbook(BytesIO(client.post("/members/export", json=body, headers=h).content)).active
     assert [[c.value for c in r] for r in ws] == [["Name", "Amount due (BD)", "CPR", "Children"], ["Member 05", 0, "000000005", None], ["Member 00", 11, "000000000", "Little One"]]
     ws = load_workbook(BytesIO(client.post("/members/export", json=body, headers=gs).content)).active

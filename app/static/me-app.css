@@ -1,0 +1,11 @@
+/* The BKS Elite app: the menu at the bottom, like other phone apps. */
+header.top{position:sticky;top:0;z-index:5;padding-top:max(14px,env(safe-area-inset-top))}
+main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+#nav{position:fixed;z-index:5;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #DDE1DD;display:flex;justify-content:center;padding:6px 6px calc(6px + env(safe-area-inset-bottom))}#nav[hidden]{display:none}
+#nav button{flex:1;max-width:120px;min-height:54px;padding:4px 2px;border:0;background:none;color:#566069;font-size:13px;flex-direction:column;gap:3px}
+#nav button[aria-current]{color:#143F3B}#nav svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}#nav [aria-current] svg{fill:#CFE5E0}
+.hello{display:flex;gap:14px;align-items:center}.hello img{width:60px;height:68px;object-fit:cover;border-radius:12px}
+.total{border-radius:18px;padding:20px;margin:16px 0;background:#E3F3E8;color:#17613A}.total.late{background:#FFF0D0;color:#7A4E00}.total b{display:block;font-size:34px;line-height:1.2}
+.box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}summary{cursor:pointer;color:#143F3B;font-weight:600;padding:10px 0}
+textarea{font:inherit;width:100%;padding:12px 14px;border:1px solid #8D9791;border-radius:10px;resize:vertical;color:inherit}
+.late{color:#9A1F1F;font-weight:600}.pre{white-space:pre-line}[hidden]{display:none!important}

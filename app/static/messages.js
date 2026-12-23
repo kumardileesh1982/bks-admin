@@ -1,0 +1,109 @@
+/* Messages: due reminders, what was sent, problems from the app, and the settings. Also the send buttons after a payment. */
+import { api, bd, can, esc, shell } from './app.js';
+import { $, D, field, post, press, put, steps, sure, table, tabs, val, words } from './ui.js';
+
+const phone = () => /Android|iPhone|iPad/i.test(navigator.userAgent);
+/* On a computer WhatsApp Web opens; on a phone the WhatsApp app opens. */
+const waLink = url => (phone() ? url : url.replace(/^https:\/\/wa\.me\/(\d+)\?text=/, 'https://web.whatsapp.com/send?phone=$1&text='));
+const NAME = {email: 'Email', whatsapp: 'WhatsApp', sms: 'SMS'};
+
+/* Buttons for one message. path: where to send, to: the known email and mobile. */
+async function channelButtons(el, path, to) {
+  const on = await api('/messages/channels').catch(() => null);
+  if (!on || !el.isConnected) return;
+  const list = Object.keys(NAME).filter(c => on[c]);
+  if (!list.length) { el.innerHTML = '<p class="mu">Email, WhatsApp and SMS are switched off or not set up.</p>'; return; }
+  el.innerHTML = `${list.map(c => `<div class="tabs" style="margin-top:10px"><input data-to="${c}" type="${c === 'email' ? 'email' : 'tel'}" aria-label="${NAME[c]} address" placeholder="${c === 'email' ? 'Email address' : 'Mobile with country code'}" value="${esc((c === 'email' ? to.email : to.mobile) || '')}" style="flex:1;min-width:170px"><button class="btn s" data-ch="${c}" style="min-width:150px">${c === 'whatsapp' ? 'Open WhatsApp' : 'Send ' + NAME[c]}</button></div>`).join('')}<div class="cx"></div>`;
+  el.querySelectorAll('[data-ch]').forEach(b => { b.onclick = () => {
+    const c = b.dataset.ch, w = c === 'whatsapp' ? window.open('', '_blank') : null;  // opened by the press itself, so the browser allows it
+    press(b, el.querySelector('.cx'), async () => {
+      try {
+        const r = await post(path, {channel: c, to: el.querySelector(`[data-to="${c}"]`).value.trim() || null});
+        if (r.open) { if (w) w.location = waLink(r.open); else location.href = waLink(r.open); }
+        el.querySelector('.cx').innerHTML = `<div class="msg ok">${r.open ? 'WhatsApp is open with the text ready. Press send there.' : `${c === 'email' ? 'Email is on its way to' : 'Sent to'} ${esc(r.sent)}`}</div>`;
+      } catch (e) { if (w) w.close(); throw e; }
+    });
+  }; });
+}
+export async function sendBox(el, no, to = {}) {
+  el.innerHTML = `<h2 style="margin-top:20px">Send the receipt</h2>${to.emailed ? `<div class="msg ok">Emailed to ${esc(to.emailed)} by itself.</div>` : ''}<div class="bt"></div>`;
+  await channelButtons(el.querySelector('.bt'), `/receipts/${encodeURIComponent(no)}/send`, to);
+}
+export async function remindBox(number, box) {
+  const m = await api('/members/' + encodeURIComponent(number));
+  if (!Number(m.total_due) || m.status !== 'active') return;
+  box.insertAdjacentHTML('beforeend', `<section class="card" style="margin-top:12px"><h2>Send a due reminder</h2><div class="mu">${bd(m.total_due)} is due now.</div><div id="rmb"></div></section>`);
+  await channelButtons(box.querySelector('#rmb'), `/members/${encodeURIComponent(number)}/remind`, m);
+}
+
+export async function messagesView(tab) {
+  const list = [...(can('messages.send') ? [['reminders', 'Due reminders'], ['sent', 'Messages']] : []), ...(can('problems.answer') ? [['problems', 'Problems from members']] : []), ...(can('users.manage') ? [['settings', 'Settings and texts']] : [])];
+  if (!list.some(x => x[0] === tab)) tab = list[0][0];
+  shell(`<div class="lib"><h1>Messages and reminders</h1>${tabs('messages', list, tab)}<div id="v">Loading...</div></div>`);
+  await ({reminders, sent, problems, settings})[tab]();
+}
+
+/* ---------- due reminders ---------- */
+let months = 1;
+async function reminders() {
+  const r = await api('/messages?months=' + months), S = r.settings, paused = !!S.msg_pause;
+  if (!$('v')) return;
+  $('v').innerHTML = `${steps('How it works', ['Choose who should get a reminder, then press <b>Start reminders</b>.', `The system sends at most <b>${r.limit} emails a day</b>. The rest go by themselves on the following days.`, 'If a member pays before the turn comes, the reminder is not sent.', 'WhatsApp reminders are sent one by one from the member\'s page. They are never sent in bulk, so the BKS number stays safe.'])}
+    ${r.email_ready ? '' : '<div class="msg wa">Email is not set up yet. The admin must add SMTP_USER and SMTP_PASSWORD in Render. Nothing can be emailed until then.</div>'}
+    ${r.error ? `<div class="msg er">The last sending stopped: ${esc(r.error)}. It tries again every 15 minutes.</div>` : ''}
+    <div class="two"><section class="card"><h2>Email reminders</h2>
+      ${field('mm', 'Remind members who owe at least', `<select id="mm">${[1, 2, 3, 6, 12].map(n => `<option value="${n}" ${n === months ? 'selected' : ''}>${n} month${n > 1 ? 's' : ''}</option>`).join('')}</select>`)}
+      <div style="margin-top:14px"><div class="row"><span>Ready to remind</span><b style="font-size:24px">${r.ready}</b></div>
+      <div class="row"><span>Already reminded in the last ${S.msg_gap} days</span><b>${r.recent}</b></div><div class="row"><span>No correct email address</span><b>${r.no_email_count}</b></div></div>
+      <div id="me"></div><div class="lbar" style="margin:16px 0 0"><button class="p" id="mg" ${r.ready && r.email_ready ? '' : 'disabled'}>Start reminders</button></div></section>
+    <section class="card"><h2>Sending</h2><div class="row"><span>Emails sent today</span><b>${r.sent_today} of ${r.limit}</b></div><div class="row"><span>Reminders waiting</span><b>${r.waiting}</b></div>
+      ${paused ? '<div class="msg wa">Paused. Nothing is sent until you press Continue.</div>' : ''}
+      ${r.waiting ? `<div class="lbar" style="margin:16px 0 0"><button id="mp">${paused ? 'Continue' : 'Pause'}</button><button class="x" id="ms">Stop and clear the waiting list</button></div>` : ''}
+      ${r.plan.length ? `<h2 style="margin-top:20px">Plan${r.ready ? ', with the ones ready now' : ''}</h2>${r.plan.slice(0, 8).map((p, i) => `<div class="row"><span>Day ${i + 1}, ${D(p.day)}</span><b>${p.count}</b></div>`).join('')}${r.plan.length > 8 ? `<p class="mu">and ${r.plan.length - 8} more days</p>` : ''}` : ''}
+      <p class="mu">${S.msg_auto ? `Automatic: starts by itself on day ${S.msg_auto_day} of every month.` : 'Automatic reminders are off. The admin can switch them on in Settings and texts.'}</p></section></div>
+    ${r.no_email.length ? `<section class="card"><h2>Members with dues and no email</h2><p class="mu">Open the member to send by WhatsApp, or to add the email.${r.no_email_count > r.no_email.length ? ` Showing ${r.no_email.length} of ${r.no_email_count}.` : ''}</p>${table(['Member', 'Mobile', 'Due', ''], r.no_email.map(x => [`<b>${esc(x.name)}</b><div class="mu">${esc(x.number)}</div>`, esc(x.mobile || '-'), bd(x.due), `<a class="btn s" href="#/member/${encodeURIComponent(x.number)}">Open</a>`]))}</section>` : ''}`;
+  $('mm').onchange = e => { months = Number(e.target.value); reminders(); };
+  sure($('mg'), `Press again to email ${r.ready} members`, () => press($('mg'), 'me', async () => { await post('/messages/reminders', {months}); await reminders(); }));
+  if ($('mp')) $('mp').onclick = () => press($('mp'), 'me', async () => { await post('/messages/reminders/' + (paused ? 'continue' : 'pause')); await reminders(); });
+  if ($('ms')) sure($('ms'), 'Press again to stop', () => press($('ms'), 'me', async () => { await post('/messages/reminders/stop'); await reminders(); }));
+}
+
+/* ---------- log ---------- */
+const STATE = {queued: ['Waiting', 'wa'], sent: ['Sent', 'ok'], failed: ['Failed', 'er'], skipped: ['Not needed', 'wa'], stopped: ['Stopped', 'er']};
+const KIND = {due: 'Due reminder', due_one: 'Due reminder', receipt: 'Receipt', welcome: 'Welcome', code: 'Login code', library: 'Library receipt', test: 'Test'};
+async function sent() {
+  $('v').innerHTML = `<section class="card"><div class="fil">${field('ls', 'Status', `<select id="ls"><option value="">All</option>${Object.entries(STATE).map(([k, v]) => `<option value="${k}">${v[0]}</option>`).join('')}</select>`)}</div><div id="ll"></div></section>`;
+  const load = async () => {
+    const rows = await api('/messages/log?status=' + $('ls').value);
+    if ($('ll')) $('ll').innerHTML = table(['Date', 'Message', 'To', 'By', 'Status'], rows.map(x => [D(x.sent || x.created), `${KIND[x.kind] || esc(x.kind)}<div class="mu">${NAME[x.channel]}</div>`, `${x.name ? `<b>${esc(x.name)}</b> ` : ''}<div class="mu" style="overflow-wrap:anywhere">${esc(x.to)}</div>`, esc(x.by), `<span class="tag ${STATE[x.status][1]}">${x.channel === 'whatsapp' ? 'Opened' : STATE[x.status][0]}</span>${x.note ? `<div class="mu">${esc(x.note)}</div>` : ''}`]), 'No messages yet.') + (rows.length === 200 ? '<p class="mu">Showing the last 200.</p>' : '');
+  };
+  $('ls').onchange = load;
+  await load();
+}
+
+/* ---------- problems ---------- */
+async function problems(done = false) {
+  const rows = await api('/problems?done=' + done);
+  $('v').innerHTML = `<div class="lbar"><button class="${done ? '' : 'p'}" id="p0">Waiting</button><button class="${done ? 'p' : ''}" id="p1">Answered</button></div>${rows.map(p => `<section class="card"><h2>${can('members.view') ? `<a href="#/member/${encodeURIComponent(p.number)}">${esc(p.name)}</a>` : esc(p.name)} <span class="mu">${esc(p.number)} · ${D(p.day)}${p.mobile ? ' · ' + esc(p.mobile) : ''}</span></h2><p style="white-space:pre-line">${esc(p.text)}</p>
+      ${p.shown ? `<p class="mu">The app was showing: ${Object.entries(p.shown).map(([k, v]) => `${esc(words(k))} ${bd(v)}`).join(', ')}</p>` : ''}${p.answer ? `<div class="msg ok">${esc(p.answer)} <span class="mu">(${esc(p.answered_by)})</span></div>` : `<div class="lbar" style="margin:0"><input data-a="${p.id}" aria-label="Answer" placeholder="Answer, shown to the member in the app" style="flex:1;min-width:220px"><button class="p" data-ok="${p.id}">Send answer</button></div><div id="pe${p.id}"></div>`}</section>`).join('') || '<section class="card"><p class="mu">Nothing here.</p></section>'}`;
+  $('p0').onclick = () => problems(false); $('p1').onclick = () => problems(true);
+  document.querySelectorAll('[data-ok]').forEach(b => { b.onclick = () => press(b, 'pe' + b.dataset.ok, async () => { await post('/problems/' + b.dataset.ok, {answer: document.querySelector(`[data-a="${b.dataset.ok}"]`).value.trim()}); await problems(false); }); });
+}
+
+/* ---------- settings ---------- */
+const HELP = {due: '[name], [number], [details], [amount], [paid up to]', receipt: '[name], [number], [amount], [receipt], [link]', welcome: '[name], [number], [link]'};
+async function settings() {
+  const r = await api('/messages/settings');
+  const input = x => (x.high === 1 ? `<label class="opt"><input type="checkbox" data-s="${x.key}" ${x.value ? 'checked' : ''}> ${esc(x.label)}</label>` : '');
+  const num = x => (x.high === 1 ? '' : field('s_' + x.key, esc(x.label), `<input id="s_${x.key}" data-s="${x.key}" type="number" min="${x.low}" max="${x.high}" value="${x.value}">`));
+  $('v').innerHTML = `<section class="card"><h2>Channels and limits</h2>${r.settings.filter(x => x.key !== 'msg_pause').map(input).join('')}<div class="fil" style="margin-top:16px">${r.settings.map(num).join('')}</div>
+      <p class="mu">Email uses the BKS mail account set in Render. SMS works after you choose a provider and add its address as SMS_URL in Render. An SMS provider charges for each message.</p><div id="se"></div><button class="p" id="sg">Save</button></section>
+    <section class="card"><h2>Message texts</h2><p class="mu">Words in square brackets are filled in for each member. Keep the brackets.</p>${r.texts.map(t => `<details class="how" data-t="${t.key}"><summary>${esc(t.label)}</summary><div style="margin-top:12px">${field('sj_' + t.key, 'Subject', `<input id="sj_${t.key}" value="${esc(t.subject)}">`)}${field('tx_' + t.key, `Text. You can use: ${HELP[t.key]}`, `<textarea id="tx_${t.key}" rows="10" maxlength="2500">${esc(t.body)}</textarea>`)}
+      <div class="lbar" style="margin:14px 0 0"><button class="p sv">Save text</button><input type="email" id="to_${t.key}" aria-label="Email for the test" placeholder="Your email, for a test" style="flex:1;max-width:280px"><button class="ts">Send a test</button></div><div id="te_${t.key}"></div></div></details>`).join('')}</section>`;
+  $('sg').onclick = () => press($('sg'), 'se', async () => { await put('/messages/settings', Object.fromEntries([...document.querySelectorAll('[data-s]')].map(i => [i.dataset.s, i.type === 'checkbox' ? Number(i.checked) : Math.round(Number(i.value))]))); $('se').innerHTML = '<div class="msg ok">Saved.</div>'; });
+  document.querySelectorAll('[data-t]').forEach(box => {
+    const k = box.dataset.t, out = 'te_' + k, save = () => put('/messages/texts/' + k, {subject: val('sj_' + k), body: val('tx_' + k)});
+    box.querySelector('.sv').onclick = e => press(e.target, out, async () => { await save(); $(out).innerHTML = '<div class="msg ok">Saved.</div>'; });
+    box.querySelector('.ts').onclick = e => press(e.target, out, async () => { await save(); await post('/messages/test', {key: k, to: val('to_' + k)}); $(out).innerHTML = '<div class="msg ok">Saved, and a test with sample details is on its way.</div>'; });
+  });
+}

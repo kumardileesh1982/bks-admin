@@ -77,7 +77,7 @@ def test_dashboard_follows_role_and_switches(office):
     client, Session, h = office
     person(Session, "1", 4, badminton=True)
     codes = lambda who: [c["code"] for c in client.get("/dashboard", headers=h(who)).json()]
-    assert set(codes("boss")) == {"collection", "dues", "badminton", "members", "waivers", "access", "library", "activity"}
+    assert set(codes("boss")) == {"collection", "dues", "badminton", "members", "waivers", "invoices", "problems", "desks", "events", "access", "library", "activity"}
     assert codes("shuttle") == ["badminton"] and codes("guard") == [] and codes("lib") == ["library", "activity"]
     client.put("/settings/dashboard", json={"role": "library", "off": ["activity"]}, headers=h("boss"))
     assert codes("lib") == ["library"]
@@ -197,7 +197,7 @@ def test_a_test_scan_does_not_use_the_pass(office):
     r = client.post(f"/events/{e}/import", files={"file": ("r.xlsx", f.getvalue())}, headers=b).json()
     assert (r["added"], r["already"], len(r["problems"])) == (2, 1, 1)
     client.post(f"/events/{e}/issue-all", headers=b)
-    p = client.get("/events", headers=b).json()[0]["passes"][0]
+    p = client.get(f"/events/{e}", headers=b).json()["passes"][0]
     assert p["name"] == "Asha Nair" and p["mobile"] == "97339000001"
     scan = lambda **k: client.post("/access/check", json={"code": p["code"], **k}, headers=b).json()["allowed"]
     assert scan(test=True) and scan(test=True) and scan() and not scan()

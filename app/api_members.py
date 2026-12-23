@@ -2,7 +2,7 @@
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
@@ -60,10 +60,11 @@ def profile(member_number: str, user: m.User = Depends(require("members.view")),
         rows = [{"start": p.start_date, "end": p.end_date, "balance": str(balance(p)), "due": p.start_date <= day,
                  "waived": p.waived} for p in unpaid_periods(sub)[:6]]
         subs.append({"code": sub.key, "name": sub.label, "paid_up_to": paid_up_to(sub),
-                     "due_now": str(dues["by_subscription"][sub.key]), "unpaid_periods": rows})
+                     "due_now": str(dues["by_subscription"][sub.key]), "unpaid_periods": rows, "family_id": sub.family_id, "ended_on": sub.ended_on})
     s.commit()  # periods that have started are saved
     return {"member_number": member.member_number, "old_member_number": member.old_member_number, "title": member.title,
             "name": member.name, "status": member.status, "mobile": member.mobile, "email": member.email,
+            "company_name": member.company_name, "profession": member.profession, "designation": member.designation,
             "date_joined": member.date_joined, "cpr_masked": mask(member.cpr), "as_of": day,
             "total_due": str(dues["total"]), "subscriptions": subs}
 
@@ -91,7 +92,8 @@ class PaymentIn(BaseModel):
 
 
 @router.post("/members/{member_number}/payments", status_code=201)
-def pay(member_number: str, body: PaymentIn, user: m.User = Depends(require("payments.receive")), s: Session = Depends(get_db)):
+def pay(member_number: str, body: PaymentIn, request: Request, tasks: BackgroundTasks, user: m.User = Depends(require("payments.receive")), s: Session = Depends(get_db)):
+    from .api_messages import after_payment  # here, because messages need this module
     if body.method not in METHODS:
         raise HTTPException(422, "Unknown payment method")
     member = get_member(s, member_number)
@@ -112,5 +114,6 @@ def pay(member_number: str, body: PaymentIn, user: m.User = Depends(require("pay
         s.rollback()
         raise HTTPException(503, "Another payment was saved at the same moment. Nothing was saved here. Please press again.")
     s.commit()
-    return {"receipt_no": payment.receipt_no, "amount": str(payment.amount), "method": payment.method, "paid_on": day,
+    emailed = after_payment(s, payment, request, tasks, user.username)
+    return {"emailed": emailed, "receipt_no": payment.receipt_no, "amount": str(payment.amount), "method": payment.method, "paid_on": day,
             "paid_up_to": {x.key: paid_up_to(x) for x in member.subscriptions}}

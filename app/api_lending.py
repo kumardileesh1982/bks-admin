@@ -15,6 +15,7 @@ from .api_members import today
 from .api_photos import data_url
 from .auth import require
 from .deps import get_db
+from .messaging import note_sent
 from .services import apply_expired_holds, audit
 
 router = APIRouter(prefix="/library")
@@ -344,6 +345,7 @@ def email(no: str, body: Mail, tasks: BackgroundTasks, user: m.User = Depends(DE
            "Still with you: " + ", ".join(f"{l['name']} (due {show(l['due'])})" for l in x["left"]) if x["left"] else "Thank you. No books are pending.")
     text = "\n".join([f"Bahrain Keraleeya Samajam Library", f"Book {r.kind} receipt {x['no']}", "", f"Date: {show(r.day)}", f"Name: {x['name']}", f"Number: {x['number']}", "", *lines, "", end])
     tasks.add_task(mailer.send, body.to, f"BKS Library {r.kind} receipt {x['no']}", text)
+    note_sent(s, "library", body.to, user.username, r.member_id, today())
     audit(s, user.username, "library_receipt", r.id, "email")
     s.commit()
     return {"ok": True}

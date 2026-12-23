@@ -28,7 +28,7 @@ def test_existing_deployment_keeps_its_data(tmp_path, monkeypatch):
     assert "users" in inspect(create_engine(url)).get_table_names()
     with Session(create_engine(url)) as s:
         assert s.scalar(select(m.Member.name)) == "Existing Member"
-        assert s.execute(text("select version_num from alembic_version")).scalar() == "0013"
+        assert s.execute(text("select version_num from alembic_version")).scalar() == "0015"
 
 
 def test_saved_dates_move_on_one_day(tmp_path, monkeypatch):

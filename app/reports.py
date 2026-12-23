@@ -14,7 +14,7 @@ from .services import accrue_all
 
 def _unpaid():
     """Unpaid months with their balance: the charges plus VAT, less what was paid. The same rule as services.balance."""
-    lines = select(m.PeriodLine.period_id, func.sum(m.PeriodLine.amount).label("t")).group_by(m.PeriodLine.period_id).subquery()
+    lines = select(m.PeriodLine.period_id, func.sum(m.PeriodLine.amount).label("t")).where(m.PeriodLine.waived.is_(False)).group_by(m.PeriodLine.period_id).subquery()
     paid = select(m.Allocation.period_id, func.sum(m.Allocation.amount).label("t")).group_by(m.Allocation.period_id).subquery()
     left = m.Period.vat + func.coalesce(lines.c.t, 0) - func.coalesce(paid.c.t, 0)
     return (select(m.Period.subscription_id, m.Period.start_date, left.label("left"))
@@ -45,7 +45,7 @@ def dues(s: Session, as_of: date, today: date, code: str | None = None, only_act
         months: dict[int, list] = {}
         for sub, start, left in s.execute(_unpaid().where(m.Period.start_date <= as_of)):
             months.setdefault(sub, []).append((start, money(left)))
-        q = (select(m.MemberSubscription.id, m.MemberSubscription.person, m.SubscriptionType.code, m.SubscriptionType.name.label("sub"),
+        q = (select(m.MemberSubscription.id, m.MemberSubscription.person, m.MemberSubscription.family_id, m.SubscriptionType.code, m.SubscriptionType.name.label("sub"),
                     m.Member.member_number, m.Member.old_member_number, m.Member.name, m.Member.mobile, m.Member.email, m.Member.status)
              .join(m.Member, m.Member.id == m.MemberSubscription.member_id)
              .join(m.SubscriptionType, m.SubscriptionType.id == m.MemberSubscription.type_id).order_by(m.Member.name, m.MemberSubscription.id))
@@ -58,7 +58,7 @@ def dues(s: Session, as_of: date, today: date, code: str | None = None, only_act
             mine = months.get(r.id)
             if mine:
                 out.append({"member_number": r.member_number, "old_member_number": r.old_member_number, "name": r.name, "mobile": r.mobile,
-                            "email": r.email, "status": r.status, "code": r.code, "subscription": r.sub + (f" - {r.person}" if r.person else ""),
+                            "email": r.email, "status": r.status, "code": r.code, "family_id": r.family_id, "subscription": r.sub + (f" - {r.person}" if r.person else ""),
                             "paid_up_to": min(d for d, _ in mine) - timedelta(days=1), "months": len(mine),
                             "due": money(sum((x for _, x in mine), ZERO))})
         return out

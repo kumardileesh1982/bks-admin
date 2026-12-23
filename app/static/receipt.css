@@ -4,5 +4,8 @@ header img{width:64px}header div{flex:1}h1{font-size:20px;margin:2px 0}h2{font-s
 .line{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:4px 0}
 table{width:100%;border-collapse:collapse;margin:8px 0}th,td{padding:4px;text-align:left}th{border-block:1px dashed}
 .num{text-align:right}tbody{border-bottom:1px dashed}.rev{color:#b00;font-size:20px;text-align:center}
-#tools{margin-top:24px;display:flex;gap:8px;flex-wrap:wrap}#tools img{display:block;width:180px}
+#tools [hidden]{display:none!important}#tools{align-items:flex-start;margin-top:24px;display:flex;gap:8px;flex-wrap:wrap}#tools img{display:block;width:180px}
 @media print{.noprint{display:none}@page{size:A5 landscape;margin:8mm}}
+.plain{font-size:17px;margin:18px 0}.plain th{width:150px;border:0;font-weight:400}.plain td,.plain th{padding:8px 4px}
+.sign{display:flex;justify-content:space-between;gap:24px;margin-top:64px}.sign span{flex:1;border-top:1px solid;padding-top:6px;text-align:center}
+#tools button,#tools a{font:inherit;padding:8px 14px}

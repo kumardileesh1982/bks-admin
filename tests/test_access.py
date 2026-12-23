@@ -20,7 +20,7 @@ def test_events_and_access(env):
     reg = {"name": "Guest", "mobile": "97300000000", "persons": 2}
     assert client.post(f"/events/{e}/registrations", json=reg, headers=h).status_code == 201
     assert client.post(f"/events/{e}/issue-all", headers=h).json()["issued"] == 1
-    code = client.get("/events", headers=h).json()[0]["passes"][0]["code"]
+    code = client.get(f"/events/{e}", headers=h).json()["passes"][0]["code"]
     first = client.post("/access/check", json={"code": code}, headers=h).json()
     again = client.post("/access/check", json={"code": code}, headers=h).json()
     assert first["allowed"] and not again["allowed"]

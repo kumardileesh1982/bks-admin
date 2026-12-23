@@ -31,11 +31,11 @@ label.f{display:block;margin-top:14px;color:var(--mute);font-size:13px}label.f i
 .right{text-align:right}
 /* side menu, as in the portal design */
 .bar{position:fixed;inset:0 auto 0 0;width:200px;flex-direction:column;align-items:stretch;gap:12px;padding:20px 12px;overflow-y:auto}
-.bar nav{display:flex;flex-direction:column;gap:2px}.bar nav a{padding:12px}.bar b{padding:0 12px}.bar span{padding:0 12px}
+.bar nav{display:flex;flex-direction:column;gap:2px}.bar nav a{padding:9px 12px}.bar b{padding:0 12px}.bar span{padding:0 12px}
 body:has(.bar) main{margin:0 0 0 200px;max-width:1200px}
 @media(max-width:800px){.bar{position:static;width:auto}.bar nav{flex-direction:row;flex-wrap:wrap}body:has(.bar) main{margin:0;padding:16px}}
 @media print{.bar{display:none}body:has(.bar) main{margin:0}}
-.bar nav i{border-top:1px solid #2C5A55;margin:8px 0}.bar button{margin:0 12px}
+.bar nav i{font-style:normal;font-size:12px;color:#9CC4BD;margin:12px 12px 2px}.bar button{margin:0 12px}
 .stats{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
 .stats .card{color:inherit;text-decoration:none;display:block}.stats a.card:hover{border-color:var(--brand)}
 .stats .big{font-size:28px}
@@ -53,3 +53,5 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{ou
 .fields{gap:14px 16px}.fields label.f{margin-top:0}
 section .btn.p:not(.s){margin-top:12px}.fields .btn.p:not(.s),.tabs .btn{margin-top:0!important}
 @media(max-width:800px){.bar{flex-direction:row;flex-wrap:wrap;gap:8px;align-items:center}.bar b,.bar nav{flex:0 0 100%}.bar nav i{display:none}.bar span{flex:1}.bar button{margin:0;padding:6px 12px;font-size:13px}}
+.lnk{background:none;border:0;padding:0;color:var(--brand);font:inherit;font-size:13px;text-decoration:underline;cursor:pointer}summary.lnk{font-size:15px;font-weight:600}
+textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid #AEB6B1;border-radius:8px;resize:vertical}

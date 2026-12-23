@@ -1,0 +1,171 @@
+/* The second screen for payments, the ExCom review, hall screens, notices, and the Padasala link. */
+import { api, can, esc, shell, showError } from './app.js';
+import { openDialog } from './library.js';
+import { $, BD, copy, D, field, findMembers, jpeg, options, post, press, put, steps, suggest, sure, table, tabs, today, val } from './ui.js';
+
+/* ---------- talking to the second screen (another window of the same browser) ---------- */
+const line = 'BroadcastChannel' in window ? new BroadcastChannel('bks-screen') : {postMessage() {}};
+let last = null, seen = 0;
+line.onmessage = e => { if (e.data.type === 'hello') { seen = Date.now(); if (last) line.postMessage(last); } if (e.data.type === 'alive') seen = Date.now(); };
+const show = x => { last = x; line.postMessage(x); };
+export const clearScreen = () => { stopReview(); if (last) { last = null; line.postMessage({type: 'clear'}); } };
+const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* storage is off */ } };
+const read = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const isOn = () => read('bks-screen-on') === '1';
+
+/* Open a window on screen 2 or 3 when the browser can (Chrome and Edge). Otherwise staff drag it there once. */
+async function openOn(url, name, which) {
+  let size = 'popup,width=1100,height=750';
+  if (which > 1 && window.getScreenDetails) {
+    try {
+      const d = await window.getScreenDetails(), x = [d.currentScreen, ...d.screens.filter(k => k !== d.currentScreen)][which - 1];
+      if (x) size = `popup,left=${x.availLeft},top=${x.availTop},width=${x.availWidth},height=${x.availHeight}`;
+    } catch (e) { /* not allowed: open it here */ }
+  }
+  if (!window.open(url, name, size)) throw new Error('The browser blocked the new window. Allow pop-ups for this website and press again.');
+}
+
+/* The switch on the payment pages. */
+export function screenBar() {
+  if (Number(read('bks-screen-pay') || 2) === 1) return;
+  document.querySelector('main').insertAdjacentHTML('afterbegin', '<div class="tabs" style="justify-content:flex-end"><span id="sce"></span><button class="btn s" id="scb"></button><button class="btn s" id="scw">Open second screen</button></div>');
+  const paint = () => { $('scb').textContent = `Second screen: ${isOn() ? 'On' : 'Off'}`; $('scb').classList.toggle('p', isOn()); $('scw').hidden = !isOn(); };
+  const open = () => press($('scw'), 'sce', () => openOn('/static/screen.html', 'bks-pay', Number(read('bks-screen-pay') || 2)));
+  $('scb').onclick = () => { save('bks-screen-on', isOn() ? '0' : '1'); paint(); if (!isOn()) { last = null; line.postMessage({type: 'clear'}); } else if (Date.now() - seen > 15000) open(); };
+  $('scw').onclick = open;
+  paint();
+}
+export const showBill = bill => { if (isOn()) show({type: 'bill', ...bill}); };
+export async function showReceipt(no, notes = []) {
+  try {
+    const {url} = await api(`/receipts/${encodeURIComponent(no)}/link`), t = new URLSearchParams(url.split('#')[1]).get('t');
+    if (isOn() && Number(read('bks-screen-pay') || 2) !== 1) { show({type: 'receipt', no, t, notes}); return; }
+    const box = $('sb');
+    if (box) box.insertAdjacentHTML('afterbegin', `<details style="margin-top:14px"><summary class="lnk">Show the QR for the member's phone</summary><img src="/public/receipts/${encodeURIComponent(no)}/qr?t=${encodeURIComponent(t)}" alt="QR of the receipt" style="width:220px;display:block;margin-top:8px"></details>`);
+  } catch (e) { /* the payment is saved; only the screen could not be shown */ }
+}
+
+/* ---------- ExCom review ---------- */
+let R = {list: [], at: -1, on: false}, timer;
+const PARTS = [['photo', 'Photo and basic details', 1], ['work', 'Education, profession and company', 1], ['sponsors', 'Proposed by and seconded by', 1], ['family', 'Family details', 1], ['dues', 'Dues and paid up to', 1], ['cpr', 'CPR number', 0]];
+let P = Object.fromEntries(PARTS.map(([k,, on]) => [k, !!on]));
+function stopReview() { clearInterval(timer); timer = null; R.on = false; }
+export async function reviewView() {
+  shell(`<div class="lib"><h1>ExCom review</h1><p class="mu">The committee sees one member at a time on the second screen. You control it from here.</p><div id="re"></div><div class="two">
+    <section class="card"><h2>Members to review (<span id="rn"></span>)</h2>${field('ra', 'Add a member', '<input id="ra" placeholder="Name, number or mobile">')}<div class="lbar" style="margin:10px 0"><input id="rm" aria-label="Several member numbers" placeholder="Or several numbers: 10245, 10311" style="flex:1"><button id="rk">Add all</button></div><div id="rl"></div></section>
+    <div><section class="card"><h2>Controls</h2><div class="lbar"><button id="ro">Open second screen</button></div><div class="lbar"><button id="rp">Previous</button><button class="p" id="rx">Next</button><button id="rh">Hide screen</button></div>
+      <div class="lbar" style="margin:0"><button id="rs">Start slideshow</button><label>every <input id="rt" type="number" min="5" max="600" value="30" style="width:90px"> seconds</label></div></section>
+    <section class="card"><h2>Show on the screen</h2>${PARTS.map(([k, n]) => `<label class="opt"><input type="checkbox" data-p="${k}" ${P[k] ? 'checked' : ''}>${n}</label>`).join('')}</section></div></div></div>`);
+  const paint = () => {
+    if (!$('rl')) return;
+    $('rn').textContent = R.list.length;
+    $('rl').innerHTML = R.list.map((x, i) => `<div class="row"><span><b>${i + 1}. ${esc(x.name)}</b><div class="mu">Member ${esc(x.number)}</div></span>${R.on && i === R.at ? '<span class="tag ok">Showing now</span>' : `<span class="acts"><button data-go="${i}">Show</button><button class="x" data-del="${i}">Remove</button></span>`}</div>`).join('') || '<p class="mu">Nobody yet.</p>';
+    $('rl').querySelectorAll('[data-go]').forEach(b => { b.onclick = () => at(Number(b.dataset.go)); });
+    $('rl').querySelectorAll('[data-del]').forEach(b => { b.onclick = () => { const i = Number(b.dataset.del); R.list.splice(i, 1); if (i < R.at) R.at--; paint(); }; });
+    $('rs').textContent = timer ? 'Stop slideshow' : 'Start slideshow';
+  };
+  const at = async i => {
+    if (!R.list.length) return;
+    R.at = (i + R.list.length) % R.list.length; R.on = true;
+    const x = R.list[R.at], me = R.at;
+    try {
+      const data = await api(`/review/${encodeURIComponent(x.number)}?cpr=${P.cpr}`);
+      if (R.on && R.at === me) show({type: 'review', data, parts: P, at: me + 1, of: R.list.length});
+      $('re') && ($('re').innerHTML = '');
+    } catch (e) { if ($('re')) showError($('re'), e); }
+    paint();
+  };
+  const add = x => { if (!R.list.some(y => y.number === x.number)) R.list.push(x); paint(); };
+  suggest($('ra'), async q => (await findMembers(q)).map(x => ({text: x.name, small: `Member ${x.member_number}`, pick: () => { add({number: x.member_number, name: x.name}); $('ra').value = ''; }})));
+  $('rk').onclick = () => press($('rk'), 're', async () => {
+    const bad = [];
+    for (const n of val('rm').split(/[\s,;]+/).filter(Boolean).slice(0, 200)) { const x = (await findMembers(n)).find(y => y.member_number === n); if (x) add({number: n, name: x.name}); else bad.push(n); }
+    $('rm').value = '';
+    if (bad.length) throw new Error('Not found: ' + bad.join(', '));
+  });
+  $('ro').onclick = () => press($('ro'), 're', () => openOn('/static/screen.html', 'bks-pay', Number(read('bks-screen-review') || 2)));
+  $('rp').onclick = () => at(R.at - 1); $('rx').onclick = () => at(R.at + 1);
+  $('rh').onclick = () => { clearScreen(); paint(); };
+  $('rs').onclick = () => { if (timer) { clearInterval(timer); timer = null; } else if (R.list.length) { timer = setInterval(() => at(R.at + 1), Math.max(5, Number(val('rt')) || 30) * 1000); if (!R.on) at(Math.max(0, R.at)); } paint(); };
+  document.querySelectorAll('[data-p]').forEach(c => { c.onchange = () => { P[c.dataset.p] = c.checked; if (R.on) at(R.at); }; });
+  paint();
+}
+addEventListener('pagehide', () => { if (last?.type === 'review') line.postMessage({type: 'clear'}); });  // private details do not stay on the wall
+
+/* ---------- screens and notices ---------- */
+const SHOW = [['events', 'Public events with brochure'], ['offers', 'Sponsor offers with posters'], ['notices', 'Announcements'], ['sponsors', 'Board sponsors']];
+export async function screensView(tab = 'halls') {
+  const list = [['halls', 'Hall screens'], ['notices', 'Notices'], ['sponsors', 'Sponsor logos'], ['computer', 'This computer']];
+  if (!list.some(x => x[0] === tab)) tab = 'halls';
+  shell(`<div class="lib"><h1>Screens and notices</h1>${tabs('screens', list, tab)}<div id="v">Loading...</div></div>`);
+  await ({halls, notices, sponsors, computer})[tab]();
+}
+async function halls() {
+  const rows = await api('/displays');
+  $('v').innerHTML = `${steps('How to set up a screen', ['Add the screen here, for example <b>ExCom room</b> or <b>Conference hall</b>.', 'On the computer or smart TV of that screen, open its address in the browser. Press <b>Full screen</b>.', 'It plays by itself. New events, offers and notices come in within a minute.', 'Only public events, running offers, notices and sponsors are shown. No member details.'])}
+    <div class="lbar"><button class="p" id="ha">Add a screen</button></div><div id="he"></div>${rows.map(d => `<section class="card"><div class="lbar" style="margin:0"><div><h2 style="margin:0">${esc(d.name)}</h2><p class="mu" style="margin:4px 0">${SHOW.filter(([k]) => d.config[k].on).map(([k, n]) => `${n}, ${d.config[k].seconds} s`).join(' · ') || 'Nothing chosen'}</p></div><span class="tag sp ${d.online ? 'ok' : 'wa'}">${d.online ? 'Playing' : 'Not playing'}</span></div>
+      <div class="lbar" style="margin:12px 0 0"><button class="p" data-o="${d.id}">Start on this computer</button><button data-c="${d.id}">Copy address</button><button data-e="${d.id}">Change</button><button class="x" data-r="${d.id}">Remove</button></div></section>`).join('') || '<section class="card"><p class="mu">No screens yet.</p></section>'}`;
+  const of = b => rows.find(d => String(d.id) === Object.values(b.dataset)[0]);
+  $('ha').onclick = () => hallForm(null);
+  const each = (k, work) => document.querySelectorAll(`#v [data-${k}]`).forEach(b => work(b, of(b)));
+  each('o', (b, d) => { b.onclick = () => press(b, 'he', () => openOn(d.url, 'bks-hall-' + d.id, Number(read('bks-screen-hall') || 3))); });
+  each('c', (b, d) => { b.onclick = () => copy(b, location.origin + d.url); });
+  each('e', (b, d) => { b.onclick = () => hallForm(d); });
+  each('r', (b, d) => sure(b, 'Press again to remove', () => press(b, 'he', async () => { await post(`/displays/${d.id}/remove`); await halls(); })));
+}
+function hallForm(d) {
+  const c = d?.config || {events: {on: true, seconds: 10}, offers: {on: true, seconds: 8}, notices: {on: true, seconds: 8}, sponsors: {on: true, seconds: 6}, venue: true, picture: true, sponsor: true};
+  const w = openDialog(`<h2>${d ? 'Change the screen' : 'Add a screen'}</h2>${field('hn', 'Name', `<input id="hn" value="${esc(d?.name || '')}" placeholder="Conference hall">`, true)}<h2 style="margin-top:18px">What plays</h2>${SHOW.map(([k, n]) => `<div class="row"><label><input type="checkbox" id="h_${k}" ${c[k].on ? 'checked' : ''}>${n}</label><label><input type="number" id="n_${k}" min="3" max="120" value="${c[k].seconds}" style="width:90px"> seconds</label></div>`).join('')}
+    <h2 style="margin-top:18px">Details on the slides</h2>${[['venue', 'Time and venue'], ['picture', 'Picture or brochure'], ['sponsor', 'Sponsor name on offers']].map(([k, n]) => `<label class="opt"><input type="checkbox" id="h_${k}" ${c[k] ? 'checked' : ''}>${n}</label>`).join('')}<div id="hx"></div><div class="lbar" style="margin:14px 0 0"><button class="p" id="hg">Save</button><button data-x>Close</button></div>`, 's');
+  $('hg').onclick = () => press($('hg'), 'hx', async () => {
+    const body = {name: val('hn'), ...Object.fromEntries(SHOW.map(([k]) => [k, {on: $('h_' + k).checked, seconds: Number(val('n_' + k))}])), ...Object.fromEntries(['venue', 'picture', 'sponsor'].map(k => [k, $('h_' + k).checked]))};
+    await (d ? put('/displays/' + d.id, body) : post('/displays', body)); w.close(); await halls();
+  });
+}
+async function notices() {
+  const rows = await api('/notices');
+  $('v').innerHTML = `<p class="mu">A notice shows in the BKS Elite app and on the hall screens between its two dates.</p><div class="lbar"><button class="p" id="na">New notice</button></div>
+    <section class="card">${table(['Notice', 'From', 'To', 'Status', ''], rows.map(n => [`<b>${esc(n.title)}</b><div class="mu">${esc(n.body || '')}${n.picture ? ' · has a picture' : ''}</div>`, D(n.start_date), D(n.end_date), `<span class="tag ${n.now ? 'ok' : 'wa'}">${n.now ? 'Showing' : n.start_date > today() ? 'Later' : 'Finished'}</span>`, `<div class="acts"><button data-e="${n.id}">Change</button></div>`]), 'No notices yet.')}</section>`;
+  const form = n => {
+    const w = openDialog(`<h2>${n ? 'Change the notice' : 'New notice'}</h2>${field('nt', 'Title', `<input id="nt" maxlength="200" value="${esc(n?.title || '')}">`, true)}${field('nb', 'Text', `<textarea id="nb" rows="4" maxlength="1000">${esc(n?.body || '')}</textarea>`)}<div class="fil">${field('nf', 'Show from', `<input id="nf" type="date" value="${n?.start_date || today()}">`, true)}${field('nu', 'Show until', `<input id="nu" type="date" value="${n?.end_date || today(14)}">`, true)}${field('np', 'Picture (optional)', '<input id="np" type="file" accept="image/*">')}</div><div id="nx"></div><div class="lbar" style="margin:14px 0 0"><button class="p" id="ng">Save</button><button data-x>Close</button></div>`, 's');
+    $('ng').onclick = () => press($('ng'), 'nx', async () => {
+      const file = $('np').files[0], image = file && await jpeg(file, 1600), body = {title: val('nt'), body: val('nb') || null, start_date: val('nf'), end_date: val('nu')};
+      const {id} = await (n ? put('/notices/' + n.id, body) : post('/notices', body));
+      if (image) await put('/pictures/notice/' + id, {image});
+      w.close(); await notices();
+    });
+  };
+  $('na').onclick = () => form(null);
+  document.querySelectorAll('[data-e]').forEach(b => { b.onclick = () => form(rows.find(n => n.id === Number(b.dataset.e))); });
+}
+async function sponsors() {
+  const rows = await api('/displays/sponsors');
+  $('v').innerHTML = `<p class="mu">Everyone with a running recurring charge, such as a signboard, is a board sponsor. Add a logo to show it on the hall screens.</p><div id="oe"></div><section class="card">${table(['Sponsor', 'Logo', 'New logo'], rows.map(p => [`<b>${esc(p.name)}</b>`, p.picture ? `<img src="${p.picture}?${Date.now()}" alt="" style="max-width:140px;max-height:70px">` : '<span class="mu">Name only</span>', `<input type="file" accept="image/*" data-id="${p.id}" aria-label="Logo of ${esc(p.name)}">`]), 'No running recurring charges yet.')}</section>`;
+  document.querySelectorAll('[data-id]').forEach(i => { i.onchange = () => press(i, 'oe', async () => { await put('/pictures/party/' + i.dataset.id, {image: await jpeg(i.files[0], 900)}); await sponsors(); }); });
+}
+function computer() {
+  const row = (k, name, start, same) => `<div class="row"><b>${name}</b><select data-k="${k}" aria-label="${name}" style="width:auto">${options([...(same ? [[1, 'Same screen']] : []), [2, 'Screen 2'], [3, 'Screen 3']], read(k) || start)}</select></div>`;
+  $('v').innerHTML = `<section class="card" style="max-width:640px"><h2>Which screen shows what</h2><p class="mu">Saved on this computer only, because each desk has its own screens. Do this once at each desk.</p>${row('bks-screen-pay', 'Receipt for members', 2, true)}${row('bks-screen-review', 'ExCom review', 2)}${row('bks-screen-hall', 'Hall slideshow', 3)}
+    <div class="lbar" style="margin:16px 0 0"><button id="cs">Check the connected screens</button></div><div id="ce"></div><p class="mu">Chrome and Edge ask once for permission to use the other screens. In other browsers, drag the window to the screen and press Full screen.</p></section>`;
+  document.querySelectorAll('[data-k]').forEach(x => { x.onchange = () => save(x.dataset.k, x.value); });
+  $('cs').onclick = () => press($('cs'), 'ce', async () => {
+    if (!window.getScreenDetails) throw new Error('This browser cannot find the other screens. Use Chrome or Edge.');
+    const d = await window.getScreenDetails().catch(() => { throw new Error('Permission was not given. Allow "window management" for this website in the browser.'); });
+    $('ce').innerHTML = [d.currentScreen, ...d.screens.filter(k => k !== d.currentScreen)].map((x, i) => `<div class="row"><span>Screen ${i + 1}${i ? '' : ' (this screen)'}</span><span class="mu">${esc(x.label || '')} ${x.width} × ${x.height}</span></div>`).join('');
+  });
+}
+
+/* ---------- Padasala ---------- */
+export async function padasalaView() {
+  const r = await api('/padasala');
+  shell(`<div class="lib"><h1>Padasala</h1><p class="mu">Padasala is a separate system with its own data. Only two things are shared: finding the parent, and its collections.</p><div class="two"><section class="card"><h2>Collections</h2><div class="row"><span>Collected this month</span><b>${BD(r.month)}</b></div><div class="row"><span>Not yet settled</span><b>${BD(r.unsettled)}</b></div><p class="mu">Settle it on the <b>Desks</b> page, under ${esc(r.desk)}.</p></section>
+    <section class="card"><h2>Find a parent</h2><form id="pf" class="lbar"><input id="pq" aria-label="Find a parent" placeholder="Member number, CPR or mobile" style="flex:1"><button class="p">Find</button></form><div id="po"></div></section></div>
+    ${can('users.manage') ? `<section class="card"><h2>Link with the Padasala system</h2><p>${r.linked ? '<span class="tag ok">Key made</span>' : '<span class="tag wa">Not linked</span>'} The people who run the Padasala system need the address and the key below.</p><div id="pk"></div><button id="pn">${r.linked ? 'Make a new key' : 'Make the key'}</button>
+      ${steps('For the Padasala developer', [`Send the header <b>X-Link-Key</b> with the key. The address is <b>${esc(location.origin)}</b>`, '<b>GET /link/padasala/parent?q=10245</b> finds a parent by the exact member number, CPR or mobile: member_number, name, active, children.', '<b>POST /link/padasala/collections</b> with {"uid": "P-1001", "name": "Payer", "amount": "5.000", "method": "cash"} reports one receipt. The method is cash, card, benefitpay or bank. The uid is your own receipt number. Sending the same one again is safe.', '<b>GET /link/padasala/summary</b> gives the total of this month and what is not settled.'])}</section>` : ''}</div>`);
+  $('pf').onsubmit = e => { e.preventDefault(); press(e.submitter, 'po', async () => {
+    const {parents} = await api('/padasala?q=' + encodeURIComponent(val('pq')));
+    $('po').innerHTML = parents?.length ? parents.map(p => `<div class="row"><span><b>${esc(p.name)}</b><div class="mu">Member ${esc(p.member_number)}${p.children.length ? ' · Children: ' + p.children.map(esc).join(', ') : ''}</div></span><span class="tag ${p.active ? 'ok' : 'er'}">${p.active ? 'Active' : 'Not active'}</span></div>`).join('') : '<p class="mu">No member found. Write the full number.</p>';
+  }); };
+  const make = () => press($('pn'), 'pk', async () => { const {key} = await post('/padasala/key'); $('pk').innerHTML = `<div class="msg ok">Copy this key now. It is shown only once.<br><b style="overflow-wrap:anywhere">${esc(key)}</b></div>`; });
+  if ($('pn')) { if (r.linked) sure($('pn'), 'Press again: the old key stops', make); else $('pn').onclick = make; }
+}

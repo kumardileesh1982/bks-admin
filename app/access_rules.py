@@ -124,7 +124,7 @@ def gate_list(s: Session, today: date) -> tuple[list[dict], dict[str, dict]]:
             if plate not in plates or plates[plate]["end"] < str(v.until):
                 plates[plate] = {"end": str(v.until), "who": f"{p['member_number']} {p['name']}"[:200], "member_id": p["member_id"]}
     rows = s.execute(select(m.EventPass, m.Event).join(m.Event, m.Event.id == m.EventPass.event_id)
-                     .where(m.EventPass.status == "issued", m.Event.day.between(today, today + timedelta(days=1)))).all()
+                     .where(m.EventPass.status == "issued", m.Event.cancelled.is_(False), m.Event.day.between(today, today + timedelta(days=1)))).all()
     for p, e in rows:
         if len(p.code) <= CARD_MAX and (e.reentry or not p.used):
             people.append({"id": f"E{p.id}", "name": p.name[:32], "card": p.code, "begin": str(e.day), "end": str(e.day),

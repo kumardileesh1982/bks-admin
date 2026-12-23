@@ -1,32 +1,109 @@
-const box = document.getElementById('m');
+/* The BKS Elite member app. */
+const box = document.getElementById('m'), nav = document.getElementById('nav'), $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, x => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[x]));
-const day = d => d.split('-').reverse().join('/');
+const day = d => (d ? d.split('-').reverse().join('/') : '-');
 const get = () => { try { return localStorage.getItem('me'); } catch (e) { return null; } };
 const put = v => { try { v ? localStorage.setItem('me', v) : localStorage.removeItem('me'); } catch (e) { /* private mode */ } };
 async function call(path, body, token) {
-  const res = await fetch(path, {method: body ? 'POST' : 'GET', headers: {'Content-Type': 'application/json', ...(token && {Authorization: 'Bearer ' + token})}, body: body && JSON.stringify(body)});
-  const data = await res.json();
-  if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Something went wrong');
+  let res;
+  try { res = await fetch(path, {method: body ? 'POST' : 'GET', headers: {'Content-Type': 'application/json', ...(token && {Authorization: 'Bearer ' + token})}, body: body && JSON.stringify(body)}); }
+  catch (e) { throw Object.assign(new Error('No internet connection. Please try again.'), {offline: true}); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(typeof data.detail === 'string' ? data.detail : 'Something went wrong'), {status: res.status});
   return data;
 }
+
+/* ---------- put the app on the phone ---------- */
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone, apple = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let offer = null;
+const install = () => (installed ? '' : `<section class="box" id="ins" ${offer || apple ? '' : 'hidden'}><b>Put BKS Elite on your phone</b>${apple ? '<p class="mu">In Safari, press the Share button, then <b>Add to Home Screen</b>.</p>' : '<p class="mu">It opens like any other app.</p><button class="p w" id="inb">Install the app</button>'}</section>`);
+const installer = () => { if ($('inb')) $('inb').onclick = async () => { if (!offer) return; offer.prompt(); await offer.userChoice; offer = null; $('ins').hidden = true; }; };
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; if ($('ins')) $('ins').hidden = false; });
+
+/* ---------- sign in ---------- */
+let R = null, token = null, timer, tab = 'home', who = '', loaded = 0;
 function login(message = '') {
-  box.innerHTML = `<section><input id="e" type="email" placeholder="Registered email" aria-label="Email"><button id="s">Send code</button>
-    <input id="c" inputmode="numeric" placeholder="6-digit code" aria-label="Code"><button id="v">Sign in</button><p id="x">${esc(message)}</p></section>`;
-  const val = id => document.getElementById(id).value.trim();
-  const say = t => { document.getElementById('x').textContent = t; };
-  document.getElementById('s').onclick = async () => { try { say((await call('/member-app/request', {email: val('e')})).message); } catch (e) { say(e.message); } };
-  document.getElementById('v').onclick = async () => {
-    try { const r = await call('/member-app/verify', {email: val('e'), code: val('c')}); put(r.token); show(r.token); } catch (e) { say(e.message); }
+  clearInterval(timer); R = null; nav.hidden = true;
+  box.innerHTML = `<section class="box"><h1>Sign in</h1><p class="mu">Use the email address registered at BKS. We send a code to it.</p><form id="f1"><label for="e">Email</label><input id="e" type="email" autocomplete="email" required><button class="p w" style="margin-top:12px">Send code</button></form>
+    <form id="f2" hidden><label for="c">6-digit code</label><input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required><button class="p w" style="margin-top:12px">Sign in</button></form><p id="x" role="status">${esc(message)}</p><p class="mu">No email, or changed it? Please ask the BKS office. They can also give you a code.</p><button id="have" class="w">I have a code</button></section>${install()}`;
+  installer();
+  const say = t => { $('x').textContent = t; }, val = id => $(id).value.trim();
+  const second = () => { $('f2').hidden = false; $('have').hidden = true; $('c').focus(); };
+  $('have').onclick = () => { if ($('e').reportValidity()) second(); };
+  const send = (form, work) => { form.onsubmit = async e => { e.preventDefault(); const b = form.querySelector('button'); b.disabled = true; try { await work(); } catch (x) { say(x.message); } b.disabled = false; }; };
+  send($('f1'), async () => { say((await call('/member-app/request', {email: val('e')})).message); second(); });
+  send($('f2'), async () => { const r = await call('/member-app/verify', {email: val('e'), code: val('c')}); put(r.token); token = r.token; tab = 'home'; await load(); });
+}
+
+/* ---------- pages ---------- */
+const TABS = [['home', 'Home', '<path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/>'], ['card', 'Card', '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/>'], ['dues', 'Dues', '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>'], ['events', 'Events', '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'], ['more', 'More', '<path d="M4 7h16M4 12h16M4 17h16"/>']];
+const google = e => `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(e.name)}&location=${encodeURIComponent(e.venue || '')}&ctz=Asia/Bahrain&dates=${e.day.replaceAll('-', '')}${e.starts ? `T${e.starts.replace(':', '')}00/${e.day.replaceAll('-', '')}T${e.ends.replace(':', '')}00` : `/${new Date(Date.parse(e.day) + 864e5).toISOString().slice(0, 10).replaceAll('-', '')}`}`;
+const notice = n => `<section class="box">${n.picture ? `<img class="poster" src="${esc(n.picture)}" alt="" loading="lazy">` : ''}<b>${esc(n.title)}</b>${n.body ? `<p class="pre">${esc(n.body)}</p>` : ''}</section>`;
+const event = e => `<section class="box">${e.brochure ? `<a href="${e.brochure}" target="_blank" rel="noopener"><img class="poster" src="${e.brochure}" alt="Brochure of ${esc(e.name)}" loading="lazy"></a>` : ''}<b>${esc(e.name)}</b><p class="mu">${day(e.day)}${e.starts ? `, ${e.starts} to ${e.ends}` : ''}${e.venue ? ' · ' + esc(e.venue) : ''}${e.note ? '<br>' + esc(e.note) : ''}</p><p><a class="btn" href="${e.calendar}">Save to calendar</a> <a class="btn" target="_blank" rel="noopener" href="${esc(google(e))}">Google calendar</a></p></section>`;
+const PAGE = {
+  home: () => {
+    const other = R.bills.reduce((a, b) => a + Number(b.balance), 0), all = Number(R.total_due) + other, next = R.events[0];
+    return `<div class="hello">${R.photo ? `<img src="${R.photo}" alt="">` : ''}<div><h1>${esc(R.name)}</h1><p class="mu" style="margin:0">Membership No ${esc(R.member_number)}</p></div></div>
+      <div class="total ${all > 0 ? 'late' : ''}">${all > 0 ? `Due now<b>BD ${all.toFixed(3)}</b><button data-t="dues" style="margin-top:12px">See the details</button>` : '<b style="font-size:24px">Nothing is due</b>Thank you.'}</div>
+      ${R.books.length ? `<h2>Library books with you</h2><section class="box">${R.books.map(b => `<div class="row"><span>${esc(b.name)}</span><span class="${b.late ? 'late' : 'mu'}">${b.late ? 'Late, was due' : 'Return by'} ${day(b.due)}</span></div>`).join('')}</section>` : ''}
+      ${R.notices.length ? `<h2>Notices</h2>${R.notices.map(notice).join('')}` : ''}${next ? `<h2>Next event</h2>${event(next)}` : ''}${install()}`;
+  },
+  card: () => `<h1>Privilege card</h1>${R.people.length > 1 ? `<div class="people">${R.people.map(p => `<button data-p="${p.id || ''}" class="${String(p.id || '') === who ? 'on' : ''}">${esc(p.name)}</button>`).join('')}</div>` : ''}<div id="pc"></div><h2>Entry cards</h2><a class="btn w" href="${esc(R.cards)}">Open the family entry cards</a><div id="of"></div>`,
+  dues: () => `<h1>Dues and receipts</h1><section class="box"><div class="row"><b>Subscriptions due now</b><b>BD ${R.total_due}</b></div>${R.subscriptions.map(x => `<div class="row"><span>${esc(x.name)}<br><span class="mu">Paid up to ${day(x.paid_up_to)}</span></span><span>BD ${x.due}</span></div>${x.months.length ? `<details><summary>${x.months.length} month${x.months.length > 1 ? 's' : ''} not paid</summary>${x.months.map(p => `<div class="row"><span>${day(p.start)} to ${day(p.end)}<br><span class="mu">${p.charges.map(c => `${esc(c.name)} ${Number(c.amount).toFixed(3)}`).join(', ')}, VAT ${Number(p.vat).toFixed(3)}</span></span><span>${Number(p.balance).toFixed(3)}</span></div>`).join('')}</details>` : ''}`).join('')}</section>
+    ${R.bills.length ? `<h2>Other amounts due</h2><section class="box">${R.bills.map(b => `<div class="row"><span>${esc(b.text)}<br><span class="mu">Due ${day(b.due_date)}${b.url ? ` · <a href="${esc(b.url)}">Invoice ${esc(b.number)}</a>` : ''}</span></span><b>BD ${b.balance}</b></div>`).join('')}</section>` : ''}
+    <p class="mu">Worked out to ${day(R.as_of)}. Please pay at the BKS office.</p>
+    <h2>Something not right?</h2><section class="box"><form id="pf"><label for="pt" style="margin-top:0">Tell the office what is wrong</label><textarea id="pt" rows="3" minlength="5" maxlength="1000" required></textarea><button class="w" style="margin-top:10px">Send to the office</button><p id="px" role="status"></p></form>
+      ${R.problems.map(p => `<div class="row" style="display:block"><span class="mu">${day(p.day)}</span><br>${esc(p.text)}<br>${p.answer ? `<b>Office:</b> ${esc(p.answer)}` : '<span class="mu">Waiting for the office</span>'}</div>`).join('')}</section>
+    <h2>Receipts</h2><section class="box">${R.receipts.map(x => `<div class="row"><span><a href="${esc(x.url)}">${esc(x.no)}</a><br><span class="mu">${day(x.date)}${x.about ? ' · ' + esc(x.about) : ''}</span></span><span>BD ${x.amount}</span></div>`).join('') || 'No receipts yet'}</section>`,
+  events: () => `<h1>Events</h1>${R.events.map(event).join('') || '<section class="box">No public events now.</section>'}`,
+  more: () => `<h1>More</h1><section class="box"><div class="row"><span>Name</span><b>${esc(R.name)}</b></div><div class="row"><span>Membership No</span><b>${esc(R.member_number)}</b></div>${R.people.length > 1 ? `<div class="row"><span>Family</span><b style="text-align:right">${R.people.slice(1).map(p => esc(p.name)).join('<br>')}</b></div>` : ''}<p class="mu">To change your details, please contact the BKS office.</p></section>
+    <section class="box"><b>BKS office</b><p><a href="tel:+97317251878">17 251 878</a><br><a href="mailto:bksamajam@gmail.com">bksamajam@gmail.com</a></p></section>${install()}<button id="o" class="w">Sign out</button>`,
+};
+async function card() {
+  const mine = who, c = await call('/member-app/card' + (who ? '?family_id=' + who : ''), null, token).catch(() => null), out = $('pc');
+  if (!out || mine !== who) return;
+  if (!c) { out.innerHTML = '<div class="res no">The card could not be opened. Check the internet connection.</div>'; return; }
+  out.innerHTML = c.valid ? `<div class="pcard">${c.photo ? `<img class="face" src="${c.photo}" alt="">` : ''}<div style="font-size:21px;font-weight:700">${esc(c.name)}</div><div class="mu">${c.relation === 'member' ? 'Member' : 'Associate member'} · ${esc(c.member_number)}</div><img class="qr" src="${c.qr}" alt="Privilege QR"><div class="num">${c.code.slice(0, 3)} ${c.code.slice(3)}</div><div class="bar_"><i></i></div><div class="mu" style="margin-top:8px">Changes every minute. Show it to the provider.</div></div>` : `<div class="res no"><b>Card not active</b>${c.relation === 'child' ? 'Please ask the BKS office.' : 'Please pay the membership dues, or ask the BKS office.'}</div>`;
+  out.querySelector('.bar_ i')?.animate([{width: '100%'}, {width: '0%'}], {duration: 60000, fill: 'forwards'});
+  $('of').innerHTML = c.offers.length ? `<h2>Offers for you</h2>${c.offers.map(o => `<section class="box">${o.poster ? `<img class="poster" src="${o.poster}" alt="" loading="lazy">` : ''}<span class="tag">${esc(o.kind)}</span><p style="margin:6px 0 0"><b style="font-size:19px">${esc(o.title)}</b><br>${esc(o.sponsor)}</p><p class="mu">${o.terms ? esc(o.terms) + '<br>' : ''}${esc(o.limits)}. Until ${day(o.until)}.<br>${!o.can_use ? '<b>Already used</b>' : o.claim === 'scan' ? 'Let the provider scan the QR above.' : 'Show the card above.'}</p></section>`).join('')}` : '';
+}
+const run = () => { clearInterval(timer); card(); timer = setInterval(() => { if (!document.hidden) card(); }, 60000); };
+function open(name) {
+  tab = name; clearInterval(timer);
+  nav.hidden = false;
+  nav.innerHTML = TABS.map(([k, n, icon]) => `<button data-t="${k}" ${k === tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>${n}</button>`).join('');
+  box.innerHTML = PAGE[tab]();
+  scrollTo(0, 0);
+  installer();
+  document.querySelectorAll('[data-t]').forEach(b => { b.onclick = () => { if (Date.now() - loaded > 60000) load(b.dataset.t); else open(b.dataset.t); }; });
+  if (tab === 'card') {
+    box.querySelectorAll('[data-p]').forEach(b => { b.onclick = () => { box.querySelectorAll('[data-p]').forEach(x => x.classList.toggle('on', x === b)); who = b.dataset.p; run(); }; });
+    run();
+  }
+  if (tab === 'more') $('o').onclick = () => { put(null); login(); };
+  if (tab === 'dues') $('pf').onsubmit = async e => {
+    e.preventDefault();
+    const b = e.target.querySelector('button'); b.disabled = true;
+    try { await call('/member-app/problem', {text: $('pt').value.trim()}, token); await load('dues'); $('px').textContent = 'Sent. The answer will show here.'; } catch (x) { $('px').textContent = x.message; b.disabled = false; }
   };
 }
-async function show(token) {
-  let r;
-  try { r = await call('/member-app/me', null, token); } catch (e) { put(null); login(e.message); return; }
-  box.innerHTML = `<section><b>${esc(r.name)}</b><div>Membership No ${esc(r.member_number)}</div><h2>Due now: BD ${r.total_due}</h2></section>
-    <a class="btn" href="${esc(r.cards)}">My cards</a>
-    <section>${r.subscriptions.map(x => `<p><b>${esc(x.name)}</b><br>Paid up to ${day(x.paid_up_to)} · Due BD ${x.due}</p>`).join('')}</section>
-    <section><h3>Receipts</h3>${r.receipts.map(x => `<p><a href="${esc(x.url)}">${esc(x.no)}</a> · ${day(x.date)} · BD ${x.amount}</p>`).join('') || 'No receipts yet'}</section>
-    <button id="o">Sign out</button>`;
-  document.getElementById('o').onclick = () => { put(null); login(); };
+async function load(name = tab) {
+  try { R = await call('/member-app/me', null, token); loaded = Date.now(); }
+  catch (e) {
+    if (e.status === 401) { put(null); login(e.message); return; }
+    if (R) { open(name); return; }  // no internet: what is already open stays usable
+    nav.hidden = true;
+    box.innerHTML = `<section class="box"><b>${esc(e.message)}</b><button class="p w" id="again" style="margin-top:12px">Try again</button></section>`;
+    $('again').onclick = () => load();
+    return;
+  }
+  open(name);
 }
-if (get()) show(get()); else login();
+document.onvisibilitychange = () => {
+  if (document.hidden || !R) return;
+  if (tab === 'card') run();  // never show an old number
+  else if (Date.now() - loaded > 300000 && !$('pt')?.value) load();
+};
+token = get();
+if (token) load(); else login();

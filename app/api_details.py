@@ -1,14 +1,20 @@
 """Full member details: view, edit and add."""
+import re
 from datetime import date
+from decimal import Decimal
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import models as m
 from .access_rules import plates_of
+from .api_billing import Line, give_number, make_lines
+from .api_lists import BASE, OPTIONAL, values as list_values
 from .api_members import get_member, today
+from .api_messages import after_join
 from .auth import require
 from .deps import get_db
 from .permissions import allowed
@@ -21,7 +27,6 @@ COLUMNS = ["title", "name", "cpr", "old_member_number", "date_joined", "date_of_
            "profession", "designation", "company_name", "proposed_by", "seconded_by"]
 EXTRA = ["interests", "other_clubs", "emergency_bahrain", "emergency_india", "spouse", "children",
          "associate_member", "vehicles"]
-REQUIRED = {"name": "Name", "cpr": "CPR", "email": "Email", "mobile": "Mobile", "whatsapp": "WhatsApp"}
 
 
 class Details(BaseModel):
@@ -116,12 +121,34 @@ def save(member_number: str, body: Details, user: m.User = Depends(require("memb
     return {"changed": sorted(after)}
 
 
+class NewMember(Details):
+    joining_fee: Decimal | None = Field(None, gt=0, le=10000, decimal_places=3)
+    joining_fee_vat: Literal[0, 10] | None = None
+
+
+def _sponsor_member(s: Session, text: str, label: str) -> m.Member:
+    """The proposer and the seconder are chosen from the members, so the text ends with the member number."""
+    found = re.search(r"\(([^()]+)\)\s*$", text)
+    member = s.scalar(select(m.Member).where(m.Member.member_number == found[1].strip())) if found else None
+    if member is None:
+        raise HTTPException(422, f"{label}: choose a member from the list")
+    if member.status != "active":
+        raise HTTPException(422, f"{label}: {member.name} is not an active member")
+    return member
+
+
 @router.post("/members", status_code=201)
-def add(body: Details, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
-    values = {k: v for k, v in body.model_dump().items() if v not in (None, "")}
-    missing = [label for k, label in REQUIRED.items() if k not in values]
+def add(body: NewMember, request: Request, tasks: BackgroundTasks, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
+    values = {k: v for k, v in body.model_dump(exclude={"joining_fee", "joining_fee_vat"}).items() if v not in (None, "")}
+    needed = {**BASE, **{k: OPTIONAL[k] for k in list_values(s, "required") if k in OPTIONAL}}
+    missing = [label for k, label in needed.items() if k not in values]
     if missing:
         raise HTTPException(422, "Please fill in: " + ", ".join(missing))
+    if body.joining_fee and body.joining_fee_vat is None:
+        raise HTTPException(422, "Joining fee: choose the VAT")
+    people = [_sponsor_member(s, values[k], label) for k, label in (("proposed_by", "Proposed by"), ("seconded_by", "Seconded by")) if values.get(k)]
+    if len(people) == 2 and people[0].id == people[1].id:
+        raise HTTPException(422, "The proposer and the seconder must be two different members")
     number = values.pop("member_number", None)
     if not number:
         used = [int(n) for n in s.scalars(select(m.Member.member_number)) if n.isdigit()]
@@ -137,6 +164,12 @@ def add(body: Details, user: m.User = Depends(require("members.edit")), s: Sessi
     s.add(member)
     s.flush()
     add_subscription(s, member, "membership", member.date_joined, user.username)
+    if body.joining_fee:
+        b = m.Bill(invoice_type="Joining fee", member_id=member.id, due_date=today(), created_by=user.username,
+                   **make_lines([Line(text="Joining fee", rate=body.joining_fee, vat_percent=body.joining_fee_vat)]))
+        s.add(b)
+        give_number(s, b, today())
     audit(s, user.username, "member", member.id, "add", after={"member_number": number})
     s.commit()
+    after_join(s, member, request, tasks, user.username)
     return {"member_number": number}
