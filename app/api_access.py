@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import segno
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from openpyxl import Workbook, load_workbook
+from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -299,11 +300,12 @@ def excel(head: list[str], rows: list[list]) -> Response:
     ws.freeze_panes = "A2"
     for r in rows:
         ws.append(r)
-        for cell in ws[ws.max_row]:
-            if isinstance(cell.value, str):
-                cell.data_type = "s"  # text is never run as a formula
-    for i, _ in enumerate(head):
-        ws.column_dimensions[chr(65 + i)].width = 22
+        for i, v in enumerate(r, start=1):
+            if isinstance(v, str) and v.startswith("="):
+                ws.cell(ws.max_row, i).data_type = "s"  # text is never run as a formula
+    for i, _ in enumerate(head, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = 22
+    ws.auto_filter.ref = ws.dimensions
     out = BytesIO()
     wb.save(out)
     return Response(out.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

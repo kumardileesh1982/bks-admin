@@ -314,6 +314,25 @@ class Loan(Base):
     guest_id: Mapped[int | None] = mapped_column(ForeignKey("library_guests.id"))
     issued_on: Mapped[date] = mapped_column(Date)
     returned_on: Mapped[date | None] = mapped_column(Date)
+    due_on: Mapped[date | None] = mapped_column(Date)  # fixed when issued, so a new rule does not move old due dates
+
+
+class LibraryReceipt(Base):
+    """One issue or return at the library desk. The lines are kept as they were printed."""
+    __tablename__ = "library_receipts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))  # issue or return
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    day: Mapped[date] = mapped_column(Date)
+    member_id: Mapped[int | None] = mapped_column(ForeignKey("members.id"))
+    guest_id: Mapped[int | None] = mapped_column(ForeignKey("library_guests.id"))
+    created_by: Mapped[str] = mapped_column(String(100))
+    lines: Mapped[list] = mapped_column(JSON)
+    left: Mapped[list] = mapped_column(JSON)  # books in hand after it
+
+    @property
+    def number(self) -> str:
+        return f"{'LI' if self.kind == 'issue' else 'LR'}-{self.id:06d}"
 
 
 class FamilyMember(Base):

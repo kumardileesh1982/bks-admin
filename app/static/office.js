@@ -1,5 +1,6 @@
 /* Dashboard, dues, waive off, staff logins, general settings and the activity log. */
 import { act, api, bd, can, date, download, esc, go, jf, me, shell, showError } from './app.js';
+import { searchFor } from './members.js';
 
 const $ = id => document.getElementById(id);
 const time = at => new Date(at).toLocaleString('en-GB', {timeZone: 'Asia/Bahrain', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
@@ -18,9 +19,8 @@ export async function boardView() {
     ${cards.length ? `<div class="stats">${cards.map(one).join('')}</div>` : can('access.check') ? '<a class="btn p" style="align-self:start" href="#/gate">Open the gate check</a>' : '<div class="mu">No cards are switched on for your role.</div>'}`);
   if ($('sf')) $('sf').onsubmit = e => {
     e.preventDefault();
-    const q = jf('sq');
+    searchFor(jf('sq'));
     go('#/members');
-    setTimeout(() => { const box = $('q'); if (box) { box.value = q; box.dispatchEvent(new Event('input')); } }, 50);
   };
 }
 

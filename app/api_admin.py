@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from . import models as m
 from .auth import require
 from .deps import get_db
-from .importer import import_members
+from .importer import headings, import_members
 
 router = APIRouter()
 MAX_BYTES = 10 * 1024 * 1024
@@ -24,7 +24,7 @@ def import_members_file(file: UploadFile = File(...), user: m.User = Depends(req
     try:
         ws = load_workbook(BytesIO(data), read_only=True, data_only=True).active
         rows = ws.iter_rows(values_only=True)
-        header = [str(c).strip() if c is not None else "" for c in next(rows)]
+        header = headings(next(rows))
     except Exception:
         raise HTTPException(422, "This is not an Excel (.xlsx) file")
     missing = NEEDED - set(header)

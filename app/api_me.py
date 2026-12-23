@@ -1,19 +1,15 @@
 """Member login by registered email (one-time code) and the member's own page."""
 import hashlib
 import hmac
-import logging
-import os
 import secrets
-import smtplib
 import time
-from email.message import EmailMessage
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import models as m
+from . import mailer, models as m
 from .api_family import cards_link
 from .api_members import get_member, today
 from .api_receipts import token as receipt_token
@@ -31,19 +27,7 @@ def _hash(text: str) -> str:
 
 
 def send_mail(to: str, code: str):
-    user, password = os.getenv("SMTP_USER"), os.getenv("SMTP_PASSWORD")
-    if not (user and password):
-        logging.warning("Email is not set up; login code not sent")
-        return
-    msg = EmailMessage()
-    msg["From"], msg["To"], msg["Subject"] = user, to, "BKS member login code"
-    msg.set_content(f"Your BKS login code is {code}. It works for 10 minutes. Do not share it.")
-    try:
-        with smtplib.SMTP_SSL(os.getenv("SMTP_HOST", "smtp.gmail.com"), int(os.getenv("SMTP_PORT", "465")), timeout=20) as server:
-            server.login(user, password)
-            server.send_message(msg)
-    except Exception:
-        logging.exception("Could not send the login code")
+    mailer.send(to, "BKS member login code", f"Your BKS login code is {code}. It works for 10 minutes. Do not share it.")
 
 
 def _by_email(s: Session, email: str) -> m.Member | None:

@@ -110,10 +110,9 @@ def dashboard(user: m.User = Depends(current_user), s: Session = Depends(get_db)
             n = dict(s.execute(select(sub.c.allowed, func.count()).group_by(sub.c.allowed)).all())
             card.update(big=str(n.get(True, 0)), rows=[["Entries allowed", str(n.get(True, 0))], ["Refused", str(n.get(False, 0))]], link="#/access/log")
         elif code == "library":
-            last = day - timedelta(days=int(_setting(s, "library_days", "14")))
             count = lambda *w: s.scalar(select(func.count()).select_from(m.Loan).where(m.Loan.returned_on.is_(None), *w))
             guests = s.execute(select(func.count(), func.sum(m.LibraryGuest.deposit)).where(m.LibraryGuest.refunded_on.is_(None))).one()
-            card.update(big=str(count()), link="#/library", rows=[["Books out", str(count())], ["Overdue", str(count(m.Loan.issued_on < last))],
+            card.update(big=str(count()), link="#/library", rows=[["Books out", str(count())], ["Overdue", str(count(m.Loan.due_on < day))],
                         ["Guest deposits held", f"BD {money(guests[1] or 0):.3f} ({guests[0]})"]])
         elif code == "activity":
             kinds = [e for e, p in (("payment", "payments.receive"), ("member", "members.edit"), ("book", "library.use")) if allowed(role, p)]

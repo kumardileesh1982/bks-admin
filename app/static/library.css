@@ -1,0 +1,41 @@
+/* Library pages, from the BKS library desk design. Everything is under .lib so other pages are not affected. */
+.lib .tabs{flex-wrap:nowrap;gap:4px;overflow-x:auto;margin:0 0 20px;border-bottom:1px solid var(--line)}
+.lib .tabs a{flex:none;padding:12px 14px;color:var(--mute);text-decoration:none;font-weight:600;border-bottom:3px solid transparent}
+.lib .tabs a[aria-current]{color:var(--brand);border-color:var(--brand)}
+.lib .card{padding:clamp(16px,2vw,26px);margin-bottom:20px}
+.lib h2{font-size:18px}
+.lib .lbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px}.lib .sp{margin-left:auto}
+.lib button{font:inherit;font-weight:600;line-height:1.2;min-height:42px;padding:9px 16px;border-radius:8px;border:1px solid var(--brand);background:#fff;color:var(--brand);cursor:pointer}
+.lib button.p{background:var(--brand);color:#fff}.lib button:disabled{opacity:.45;cursor:not-allowed}.lib button.x{border-color:transparent;background:none;padding:9px 10px}
+.lib button.go{font-size:18px;min-height:54px;padding:12px 30px}
+.lib input,.lib select{font-size:16px;min-height:46px}
+.lib input[type=radio],.lib input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--brand);vertical-align:-4px;margin:0 8px 0 0}
+.lib .step{display:flex;font-size:14px;font-weight:600}.lib .step span{padding:10px 18px;background:var(--bg);color:var(--mute);border:1px solid var(--line)}.lib .step .on{background:#E4F0ED;color:var(--brand);border-color:var(--brand)}
+.lib .who{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 150px;gap:18px 36px}
+.lib .f>label,.lib .f .l{display:block;font-size:14px;color:var(--mute);margin-bottom:5px}.lib .f>b{font-size:19px;display:block;min-height:30px;overflow-wrap:anywhere}
+.lib .ph{width:150px;height:168px;border-radius:10px;background:#E4F0ED;color:var(--brand);display:grid;place-items:center;font-size:44px;font-weight:700;grid-row:span 3;border:1px solid var(--line);object-fit:cover}
+.lib th{padding:10px 12px 10px 0;border-bottom:2px solid var(--line)}.lib td{font-size:15px;padding:12px 12px 12px 0;vertical-align:middle}
+.lib .lines td{font-size:17px}.lib .lines td b{color:var(--brand)}
+.lib .msg{margin:0 0 16px;font-weight:600}
+.lib .cb{position:relative}.lib .dd{position:absolute;z-index:9;left:0;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid #8D9791;border-radius:10px;box-shadow:0 10px 30px #0003;overflow:hidden}
+.lib .dd div{padding:10px 14px;cursor:pointer;display:flex;gap:10px;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}.lib .dd small{display:block;color:var(--mute);font-size:13px}.lib .dd .off{opacity:.6}.lib .dd [aria-selected=true]{background:#E4F0ED}
+.lib .add{display:flex;gap:12px;margin-top:14px}.lib .add .cb{flex:1}.lib .add input{min-height:54px;font-size:18px}
+.lib .fil{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px;align-items:end}
+.lib .kp{display:flex;flex-wrap:wrap;gap:8px 44px;margin-bottom:20px}.lib .kp b{display:block;font-size:30px;line-height:1.15}
+dialog.lib{border:0;border-radius:14px;padding:22px;background:#fff;color:var(--ink);width:min(1080px,94vw);max-height:92vh;overflow:auto}dialog.lib::backdrop{background:#0009}dialog.lib.s{width:min(620px,94vw)}
+.rc{background:#fff;color:#111;border:1px solid #ccc;padding:24px;font-size:15px;line-height:1.45;margin:14px 0}.rc h3{margin:0;font-size:22px;line-height:1.2}.rc header,.rc footer{display:flex;justify-content:space-between;gap:20px;align-items:flex-end}.rc header{border-bottom:2px solid #143F3B;padding-bottom:10px}.rc header div:last-child{text-align:right}
+.rc dl{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:3px 14px;margin:12px 0}.rc dt{color:#555}.rc dd{margin:0;font-weight:600}.rc table{border-collapse:collapse;width:100%}.rc th{text-align:left;color:#555;border-bottom:1px solid #888;padding:6px 8px 6px 0;font-size:13px}.rc td{padding:7px 8px 7px 0;border-bottom:1px solid #ddd;font-size:15px}.rc footer{margin-top:12px}
+.lib .em{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}.lib .em .add{margin:0;align-items:end}.lib .em .f{flex:1}
+.lib #pv{background:#fff;border:1px solid #bbb;display:block;width:100%;max-width:560px;height:auto}.lib .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+.lib .cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin:14px 0}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--brand);background:#E4F0ED;color:var(--brand);border-radius:99px;padding:6px 12px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+@media(max-width:900px){.lib .two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.rc dl{grid-template-columns:auto 1fr}.lib .who{grid-template-columns:minmax(0,1fr)}.lib .ph{width:84px;height:94px;font-size:28px;grid-row:auto;order:-1}.lib .add{flex-wrap:wrap}.lib .add .cb{flex-basis:100%}.lib .sp{margin-left:0}
+.lib .stack thead{display:none}.lib .stack tr{display:block;padding-block:10px;border-bottom:1px solid var(--line)}.lib .stack td{display:flow-root;border:0;padding:3px 0 3px 8em;font-size:16px}.lib .stack td::before{content:attr(data-l);float:left;width:7.5em;margin-left:-8em;color:var(--mute);font-size:14px}}
+/* second screen */
+body.screen{min-height:100vh;display:grid;place-items:center;align-content:center;padding:3vmin;background:#143F3B;color:#fff;text-align:center;gap:2vmin}
+.screen h2{font-size:clamp(30px,5vw,68px);margin:0;line-height:1.1}.screen p{font-size:clamp(18px,2vw,28px);margin:0;color:#D7E8E5}
+.screen .rc{text-align:left;width:min(1150px,94vw);margin:0;padding:clamp(18px,3vw,44px);border:0;border-radius:12px;font-size:clamp(16px,1.7vw,24px)}.screen .rc h3{font-size:clamp(24px,2.8vw,40px)}.screen .rc td,.screen .rc th{font-size:inherit}
+.screen button{border:1px solid #9AD8CD;border-radius:8px;background:none;color:#D7E8E5;padding:12px 18px;font:inherit;cursor:pointer}
+@media print{body:has(dialog.rd[open])>*{display:none!important}body>dialog.rd[open]{display:block!important;position:static;width:auto;max-width:none;max-height:none;padding:0;margin:0;overflow:visible}dialog.rd>*:not(.rc){display:none!important}
+.rc{border:0;padding:0;margin:0;font-size:11pt}.rc h3{font-size:16pt}.rc td{font-size:11pt;padding:5px 8px 5px 0}.rc dl{grid-template-columns:auto 1fr auto 1fr}}

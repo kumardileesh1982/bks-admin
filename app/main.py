@@ -15,7 +15,9 @@ from .api_access import router as access_router
 from .api_admin import router as admin_router
 from .api_details import router as details_router
 from .api_family import router as family_router
+from .api_lending import router as lending_router
 from .api_library import router as library_router
+from .api_search import router as search_router
 from .api_me import router as me_router
 from .api_office import router as office_router
 from .api_members import router as members_router
@@ -59,6 +61,7 @@ production = os.getenv("ENVIRONMENT") == "production"
 app = FastAPI(title="BKS Members API", lifespan=lifespan,
               docs_url=None if production else "/docs", redoc_url=None, openapi_url=None if production else "/openapi.json")
 app.include_router(auth_router)
+app.include_router(search_router)  # before members_router: /members/find is not a member number
 app.include_router(members_router)
 app.include_router(admin_router)
 app.include_router(details_router)
@@ -67,6 +70,7 @@ app.include_router(receipts_router)
 app.include_router(access_router)
 app.include_router(office_router)
 app.include_router(library_router)
+app.include_router(lending_router)
 app.include_router(family_router)
 app.include_router(me_router)
 app.include_router(photos_router)

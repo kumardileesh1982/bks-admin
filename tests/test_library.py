@@ -12,13 +12,13 @@ def test_books_and_rates(env):
     n = client.post("/members", json={"name": "A", "cpr": "000000001", "email": "a@b.c", "mobile": "1", "whatsapp": "1"},
                     headers=h).json()["member_number"]
     code = client.post("/library/books", json={"name": "Test", "book_no": "E1"}, headers=h).json()["barcodes"][0]
-    assert len(client.get("/library/labels", headers=h).json()) == 1
-    who = client.get(f"/library/borrower?q={n}", headers=h).json()
+    assert client.get("/library/catalogue/barcodes?label=no", headers=h).json() == [code]
+    who = client.get(f"/library/scan-person?code={n}", headers=h).json()
     body = {"id": who["id"], "barcodes": [code]}
     assert client.post("/library/issue", json=body, headers=h).status_code == 200
     assert client.post("/library/issue", json=body, headers=h).status_code == 409
-    assert client.get("/library/overdue", headers=h).json() == []
-    assert client.post("/library/return", json={"key": "e1"}, headers=h).status_code == 200
+    assert client.get("/library/reports/due", headers=h).json()["total"] == 0
+    assert client.post("/library/return", json=body, headers=h).status_code == 200
     guest = {"name": "Visitor", "mobile": "97311111111", "id_number": "000000009"}
     gid = client.post("/library/guests", json=guest, headers=h).json()["id"]
     assert client.post("/library/issue", json={"id": gid, "guest": True, "barcodes": [code]}, headers=h).status_code == 200

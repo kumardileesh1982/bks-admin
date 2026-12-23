@@ -54,6 +54,27 @@ def _txt(v):
     return s[:-2] if re.fullmatch(r"\d+\.0", s) else s
 
 
+def headings(row) -> list[str]:
+    """Clean headings. A repeated one gets .1, .2 and so on: the Odoo file has three "Name" columns
+    (member, proposer, seconder), and the member's name must not be replaced by the last one."""
+    out, seen = [], {}
+    for c in row:
+        h = str(c).strip() if c is not None else ""
+        n = seen.get(h, 0)
+        seen[h] = n + 1
+        out.append(f"{h}.{n}" if n and h else h)
+    return out
+
+
+BLOOD = ("A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-")
+
+
+def blood_group(v) -> str | None:
+    text = (_txt(v) or "").upper().replace("POSITIVE", "+").replace("NEGATIVE", "-").replace("VE", "")
+    text = re.sub(r"[^ABO+-]", "", text)
+    return text if text in BLOOD else None
+
+
 def import_members(s: Session, rows, who: str = "import") -> dict:
     report = {"created": 0, "skipped_existing": 0, "review": []}
     for i, r in enumerate(rows, start=2):
@@ -77,6 +98,8 @@ def import_members(s: Session, rows, who: str = "import") -> dict:
             issues.append("no date joined")
         if upto is None:
             issues.append("no last membership date")
+        if _txt(r.get("Blood Group")) and not blood_group(r.get("Blood Group")):
+            issues.append("blood group not understood")
         prop = " ".join(x for x in (_txt(r.get("Name.1")), f"({_txt(r.get('Proposed By'))})" if _txt(r.get("Proposed By")) else None) if x)
         sec = " ".join(x for x in (_txt(r.get("Name.2")), f"({_txt(r.get('Seconded By'))})" if _txt(r.get("Seconded By")) else None) if x)
         mem = m.Member(member_number=number, old_member_number=_txt(r.get("Old Member Number")), title=_txt(r.get("Member Title")),
@@ -84,7 +107,9 @@ def import_members(s: Session, rows, who: str = "import") -> dict:
                        mobile=mobiles[0] if mobiles else None, phone=phones[0] if phones else None,
                        email=_txt(r.get("Email")), address_bahrain=_txt(r.get("Flat")), address_india=_txt(r.get("India Address")),
                        profession=_txt(r.get("Field of Employment")), company_name=_txt(r.get("Company Name")),
-                       proposed_by=prop or None, seconded_by=sec or None, date_joined=joined)
+                       proposed_by=prop or None, seconded_by=sec or None, date_joined=joined,
+                       date_of_birth=parse_date(r.get("Date of Birth")), blood_group=blood_group(r.get("Blood Group")),
+                       whatsapp=(normalize_phone(r.get("WhatsApp"))[0] or [None])[0], designation=(_txt(r.get("Designation")) or "")[:100] or None)
         s.add(mem)
         s.flush()
         if upto:
