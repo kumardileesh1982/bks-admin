@@ -4,7 +4,8 @@ The screens, the QR check, the door devices and the number plate cameras all use
 1. On hold or left: never, for the member and the whole family. A manual allow does not change this.
 2. A manual allow or block by staff, until its end date.
 3. Otherwise the membership must be paid, counting the grace days.
-4. Family follows the member. A child's card also stops at 18, unless an exception was given.
+4. Family follows the member. A child's card also stops after the age limit (25, a setting).
+5. The entry mode of a door or an event decides whether members, registered guests, or only registered people may enter.
 """
 from __future__ import annotations
 
@@ -18,7 +19,11 @@ from sqlalchemy.orm import Session
 from . import models as m
 from .reports import paid_dates
 
+CHILD_AGE = 25
 CARD_MAX = 20  # longest card number a Hikvision reader keeps
+
+
+MODES = {"members": "Members only", "guests_members": "Registered guests and members", "guests": "Registered guests only", "reg_members": "Registered members only"}
 
 
 @dataclass
@@ -42,21 +47,23 @@ def member_verdict(status: str, manual, paid_to: date | None, grace: int, today:
     return Verdict(True, "OK", end) if today <= end else Verdict(False, "Dues pending")
 
 
-def eighteenth(dob: date) -> date:
+def birthday(dob: date, age: int) -> date:
     try:
-        return dob.replace(year=dob.year + 18)
+        return dob.replace(year=dob.year + age)
     except ValueError:  # born on 29 February
-        return date(dob.year + 18, 3, 1)
+        return date(dob.year + age, 3, 1)
 
 
-def family_verdict(f: m.FamilyMember, manual, status: str, member: Verdict, today: date) -> Verdict:
+def family_verdict(f: m.FamilyMember, manual, status: str, member: Verdict, today: date, age: int = CHILD_AGE) -> Verdict:
     if not f.active:
         return Verdict(False, "Card cancelled")
     limit = None
-    if f.relation == "child" and not f.exception_reason and f.date_of_birth:
-        limit = eighteenth(f.date_of_birth) - timedelta(days=1)
+    if f.relation == "child" and not f.exception_reason:
+        if f.date_of_birth is None:
+            return Verdict(False, "Date of birth is missing")
+        limit = birthday(f.date_of_birth, age + 1) - timedelta(days=1)
         if today > limit:
-            return Verdict(False, "Child is 18 or over")
+            return Verdict(False, f"Child is over {age}")
     if status != "active":
         return member
     out = Verdict(member.allowed, "Member is manually blocked" if member.reason == "Manually blocked" else "OK" if member.allowed else member.reason,
@@ -84,9 +91,10 @@ def grace_days(s: Session) -> int:
     return int(row.value) if row else 0
 
 
-def everyone(s: Session, today: date, member_id: int | None = None) -> list[dict]:
+def everyone(s: Session, today: date, member_id: int | None = None, only: list[int] | None = None) -> list[dict]:
     """One row for each member and family member, worked out with a few queries whatever the number of members."""
-    grace = grace_days(s)
+    grace, row = grace_days(s), s.get(m.Setting, "child_age")
+    age = int(row.value) if row else CHILD_AGE
     paid = paid_dates(s, member_id)
     manual = {o.member_id: o for o in s.scalars(select(m.AccessOverride))}
     fam_manual = {o.family_id: o for o in s.scalars(select(m.FamilyOverride))}
@@ -95,6 +103,8 @@ def everyone(s: Session, today: date, member_id: int | None = None) -> list[dict
     fq = select(m.FamilyMember).where(m.FamilyMember.active)
     if member_id is not None:
         q, fq = q.where(m.Member.id == member_id), fq.where(m.FamilyMember.member_id == member_id)
+    if only is not None:  # a search: read only these members
+        q, fq = q.where(m.Member.id.in_(only)), fq.where(m.FamilyMember.member_id.in_(only))
     family: dict[int, list] = {}
     for f in s.scalars(fq):
         family.setdefault(f.member_id, []).append(f)
@@ -107,26 +117,36 @@ def everyone(s: Session, today: date, member_id: int | None = None) -> list[dict
                     "plates": plates, "verdict": v, "manual": manual.get(r.id)})
         for f in family.get(r.id, []):
             out.append({**base, "id": f"F{f.id}", "family_id": f.id, "name": f.name, "relation": f.relation, "code": f.code, "plates": [],
-                        "verdict": family_verdict(f, fam_manual.get(f.id), r.status, v, today), "manual": fam_manual.get(f.id)})
+                        "verdict": family_verdict(f, fam_manual.get(f.id), r.status, v, today, age), "manual": fam_manual.get(f.id)})
     return out
 
 
-def gate_list(s: Session, today: date) -> tuple[list[dict], dict[str, dict]]:
-    """What the devices hold: people with a card who may enter, and number plates."""
+def registered(s: Session, day: date, event_id: int | None = None) -> list[tuple[m.EventPass, m.Event]]:
+    """Issued passes that work on this day, for one event or for all."""
+    q = select(m.EventPass, m.Event).join(m.Event, m.Event.id == m.EventPass.event_id).where(m.EventPass.status == "issued", m.Event.cancelled.is_(False), m.Event.day <= day, m.Event.end_day >= day)
+    return s.execute(q.where(m.Event.id == event_id) if event_id else q).all()
+
+
+def gate_list(s: Session, today: date, mode: str = "guests_members", event_id: int | None = None, rows: list[dict] | None = None) -> tuple[list[dict], dict[str, dict]]:
+    """What a door holds in its entry mode: people with a card who may enter, and number plates."""
     people, plates = [], {}
-    for p in everyone(s, today):
+    passes = {p.id: (p, e) for d in (today, today + timedelta(days=1)) for p, e in registered(s, d, event_id)}
+    members = {p.member_id for p, e in passes.values() if p.member_id}
+    for p in (everyone(s, today) if rows is None else rows) if mode != "guests" or members else []:
         v = p["verdict"]
-        if not v.allowed:
+        if not v.allowed or mode in ("guests", "reg_members") and p["member_id"] not in members:
             continue
+        end = str(v.until)
+        if mode in ("guests", "reg_members"):  # only until the event is over
+            end = min(end, max(str(e.end_day) for q, e in passes.values() if q.member_id == p["member_id"]))
         if p["code"] and len(p["code"]) <= CARD_MAX:
-            people.append({"id": p["id"], "name": p["name"][:32], "card": p["code"], "begin": "2020-01-01", "end": str(v.until), "times": 0})
+            people.append({"id": p["id"], "name": p["name"][:32], "card": p["code"], "begin": "2020-01-01", "end": end, "times": 0})
         for plate in p["plates"]:
-            if plate not in plates or plates[plate]["end"] < str(v.until):
-                plates[plate] = {"end": str(v.until), "who": f"{p['member_number']} {p['name']}"[:200], "member_id": p["member_id"]}
-    rows = s.execute(select(m.EventPass, m.Event).join(m.Event, m.Event.id == m.EventPass.event_id)
-                     .where(m.EventPass.status == "issued", m.Event.cancelled.is_(False), m.Event.day.between(today, today + timedelta(days=1)))).all()
-    for p, e in rows:
+            if plate not in plates or plates[plate]["end"] < end:
+                plates[plate] = {"end": end, "who": f"{p['member_number']} {p['name']}"[:200], "member_id": p["member_id"]}
+    for p, e in passes.values() if mode != "members" else []:
+        if mode == "reg_members" and not p.member_id:
+            continue
         if len(p.code) <= CARD_MAX and (e.reentry or not p.used):
-            people.append({"id": f"E{p.id}", "name": p.name[:32], "card": p.code, "begin": str(e.day), "end": str(e.day),
-                           "times": 0 if e.reentry else p.persons})
+            people.append({"id": f"E{p.id}", "name": p.name[:32], "card": p.code, "begin": str(e.day), "end": str(e.end_day), "times": 0 if e.reentry else p.persons})
     return people, plates

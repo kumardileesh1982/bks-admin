@@ -1,6 +1,6 @@
 /* Export to Tally. */
 import { api, download, esc, shell } from './app.js';
-import { $, BD, D, field, press, put, steps, table, today, val } from './ui.js';
+import { $, BD, D, field, ledgers, press, put, steps, table, today, val } from './ui.js';
 
 const at = t => new Date(t).toLocaleString('en-GB', {timeZone: 'Asia/Bahrain', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
 let from = null, to = null;
@@ -24,9 +24,9 @@ export async function tallyView() {
   };
   const again = () => press($('tf'), 'te', load);
   const names = async () => {
-    const r = await api('/tally/ledgers'), groups = [...new Set(r.ledgers.map(x => x.group))];
+    const [r, all] = await Promise.all([api('/tally/ledgers'), ledgers()]), groups = [...new Set(r.ledgers.map(x => x.group))];
     if (!$('tl')) return;
-    $('tl').innerHTML = `${groups.map(g => `<h3 style="margin:18px 0 8px">${esc(g)}</h3><div class="fil">${r.ledgers.filter(x => x.group === g).map((x, i) => { const id = 'k' + groups.indexOf(g) + '_' + i; return `<div class="f"><label for="${id}">${esc(x.label)}</label><input id="${id}" data-k="${esc(x.key)}" data-was="${esc(x.ledger)}" value="${esc(x.ledger)}" placeholder="Not chosen"></div>`; }).join('')}</div>`).join('')}<div id="tx"></div><button class="p" id="ts">Save ledger names</button>`;
+    $('tl').innerHTML = `<datalist id="tgl">${all.rows.filter(x => x.active).map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>${groups.map(g => `<h3 style="margin:18px 0 8px">${esc(g)}</h3><div class="fil">${r.ledgers.filter(x => x.group === g).map((x, i) => { const id = 'k' + groups.indexOf(g) + '_' + i; return `<div class="f"><label for="${id}">${esc(x.label)}</label><input id="${id}" data-k="${esc(x.key)}" data-was="${esc(x.ledger)}" value="${esc(x.ledger)}" placeholder="Not chosen" list="tgl"></div>`; }).join('')}</div>`).join('')}<div id="tx"></div><button class="p" id="ts">Save ledger names</button>`;
     $('ts').onclick = () => press($('ts'), 'tx', async () => { await put('/tally/ledgers', Object.fromEntries([...document.querySelectorAll('[data-k]')].filter(i => i.value.trim() !== i.dataset.was).map(i => [i.dataset.k, i.value.trim()]))); await names(); $('tx').innerHTML = '<div class="msg ok">Saved.</div>'; await load(); });
     $('th').innerHTML = table(['When', 'Dates', 'Entries', 'By'], r.exports.map(x => [at(x.at), `${D(x.from)} to ${D(x.to)}`, `${x.rows} (${x.form === 'xml' ? 'Tally' : 'Excel'})`, esc(x.by)]), 'Nothing exported yet.');
   };

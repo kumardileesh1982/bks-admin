@@ -26,6 +26,10 @@ TEXTS = {
     "due": ("Due reminder", "BKS subscription reminder", "Dear [name],\n\nYour BKS subscription is due.\n[details]\n\nTotal due: BD [amount]\n\nPlease pay at the BKS office. If you have already paid, please ignore this message.\n\nThank you.\nBahrain Keraleeya Samajam"),
     "receipt": ("Receipt", "BKS receipt [receipt]", "Dear [name],\n\nWe received BD [amount]. Receipt [receipt].\nSee or download it here: [link]\n\nThank you.\nBahrain Keraleeya Samajam"),
     "welcome": ("Welcome", "Welcome to Bahrain Keraleeya Samajam", "Dear [name],\n\nWelcome to Bahrain Keraleeya Samajam. Your membership number is [number].\nOpen the BKS Elite app here: [link]\nSign in with this email address.\n\nThank you.\nBahrain Keraleeya Samajam"),
+    "issue": ("Book issued", "BKS Library: books issued, receipt [receipt]", "Dear [name],\n\nThese books are issued to you on [date]:\n[books]\n\nPlease return them on or before the due date.\n\nBahrain Keraleeya Samajam Library"),
+    "return": ("Book returned", "BKS Library: books returned, receipt [receipt]", "Dear [name],\n\nWe received these books on [date]:\n[books]\n\n[left]\n\nBahrain Keraleeya Samajam Library"),
+    "code": ("Login code", "BKS login code", "Your BKS login code is [code]. It works for 10 minutes. Do not share it."),
+    "profile": ("Profile update reminder", "Please update your BKS details", "Dear [name],\n\nSome of your details are missing in our records:\n[missing]\n\nPlease send them to the BKS office, or visit us. Your membership number is [number].\n\nThank you.\nBahrain Keraleeya Samajam"),
 }
 SETTINGS = {  # key: (label, default, lowest, highest)
     "msg_email_on": ("Email", "1", 0, 1), "msg_whatsapp_on": ("WhatsApp", "1", 0, 1), "msg_sms_on": ("SMS", "0", 0, 1),
@@ -33,6 +37,9 @@ SETTINGS = {  # key: (label, default, lowest, highest)
     "msg_auto": ("Start reminders automatically every month", "0", 0, 1), "msg_auto_day": ("Day of the month", "5", 1, 28),
     "msg_auto_months": ("Remind when at least this many months are due", "1", 1, 60), "msg_gap": ("Days before the same member is reminded again", "25", 1, 365),
     "msg_pause": ("Reminders paused", "0", 0, 1), "msg_receipt_auto": ("Email every receipt by itself", "0", 0, 1), "msg_welcome_auto": ("Email a welcome to every new member", "0", 0, 1),
+    "msg_due_on": ("Due reminders", "1", 0, 1), "msg_issue_on": ("Email when books are issued", "1", 0, 1), "msg_return_on": ("Email when books are returned", "1", 0, 1),
+    "msg_code_on": ("Email the login code", "1", 0, 1), "msg_profile_on": ("Profile update reminders", "1", 0, 1), "msg_profile_auto": ("Send profile reminders automatically", "0", 0, 1),
+    "msg_profile_day": ("Day of the month", "15", 1, 28), "msg_profile_gap": ("Days before the same member is reminded again", "180", 7, 730),
 }
 
 
@@ -117,6 +124,36 @@ def start_reminders(s: Session, day: date, months: int, who: str) -> int:
     return len(ready)
 
 
+# ---- profile update reminders --------------------------------------------
+DETAILS = {"cpr": "CPR number", "mobile": "Mobile number", "whatsapp": "WhatsApp number", "date_of_birth": "Date of birth", "address_bahrain": "Bahrain address", "address_india": "India address",
+           "blood_group": "Blood group", "education": "Highest education", "profession": "Profession", "emergency_bahrain": "Emergency contact in Bahrain", "emergency_india": "Emergency contact in India"}
+GOOD = r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+"
+
+
+def profile_ready(s: Session, day: date) -> list[tuple[m.Member, list[str]]]:
+    """Active members with an email whose details are not complete, and who were not reminded lately."""
+    since = day - timedelta(days=number(s, "msg_profile_gap"))
+    recent = set(s.scalars(select(m.Message.member_id).where(m.Message.kind == "profile", (m.Message.status == "queued") | (m.Message.status == "sent") & (m.Message.sent_day > since))))
+    family: dict[int, list[str]] = {}
+    for f in s.scalars(select(m.FamilyMember).where(m.FamilyMember.active, m.FamilyMember.date_of_birth.is_(None))):
+        family.setdefault(f.member_id, []).append(f"Date of birth of {f.name}")
+    out = []
+    for x in s.scalars(select(m.Member).where(m.Member.status == "active", m.Member.email.is_not(None))):
+        if x.id in recent or not re.fullmatch(GOOD, (x.email or "").strip()):
+            continue
+        missing = [label for k, label in DETAILS.items() if not (getattr(x, k, None) or (x.extra or {}).get(k))] + family.get(x.id, [])
+        if missing:
+            out.append((x, missing))
+    return out
+
+
+def start_profile(s: Session, day: date, who: str) -> int:
+    rows = profile_ready(s, day)
+    for x, missing in rows:
+        queue(s, "profile", x.email.strip(), who, x.id, day, *write(s, "profile", {"name": x.name, "number": x.member_number, "missing": "\n".join("- " + v for v in missing)}))
+    return len(rows)
+
+
 # ---- sending -------------------------------------------------------------
 def _claim(s: Session) -> bool:
     """Only one copy of the program sends at a time, also while Render replaces the old version by the new."""
@@ -133,8 +170,11 @@ def send_waiting(s: Session, day: date, most: int = 30) -> int:
         return 0
     q = select(m.Message).where(m.Message.channel == "email", m.Message.status == "queued")
     if number(s, "msg_pause"):
-        q = q.where(m.Message.kind != "due")
-    rows = s.scalars(q.order_by((m.Message.kind == "due").asc(), m.Message.id).limit(room)).all()
+        q = q.where(m.Message.kind.not_in(("due", "profile")))
+    off = [k for k in ("due", "profile") if not number(s, f"msg_{k}_on")]
+    if off:
+        q = q.where(m.Message.kind.not_in(off))
+    rows = s.scalars(q.order_by(m.Message.kind.in_(("due", "profile")).asc(), (m.Message.kind == "profile").asc(), m.Message.id).limit(room)).all()
     if not rows:
         return 0
     todo, people = [], None
@@ -173,12 +213,23 @@ def send_waiting(s: Session, day: date, most: int = 30) -> int:
 def automatic(s: Session, now: datetime):
     """Once a month, on the chosen day after 09:00, when the admin switched it on."""
     day, month = now.date(), f"{now:%Y-%m}"
+    _profile_automatic(s, now)
     row = s.get(m.Setting, "msg_auto_last")
-    if not number(s, "msg_auto") or day.day < number(s, "msg_auto_day") or now.hour < 9 or row and row.value == month:
+    if not number(s, "msg_auto") or not number(s, "msg_due_on") or day.day < number(s, "msg_auto_day") or now.hour < 9 or row and row.value == month:
         return
     n = start_reminders(s, day, number(s, "msg_auto_months"), "automatic")
     s.merge(m.Setting(key="msg_auto_last", value=month))
     s.add(m.AuditLog(who="automatic", entity="message", entity_id="0", action="reminders", after={"members": n}))
+    s.commit()
+
+
+def _profile_automatic(s: Session, now: datetime):
+    month, row = f"{now:%Y-%m}", s.get(m.Setting, "msg_profile_last")
+    if not number(s, "msg_profile_auto") or not number(s, "msg_profile_on") or now.day < number(s, "msg_profile_day") or now.hour < 9 or row and row.value == month:
+        return
+    n = start_profile(s, now.date(), "automatic")
+    s.merge(m.Setting(key="msg_profile_last", value=month))
+    s.add(m.AuditLog(who="automatic", entity="message", entity_id="0", action="profile_reminders", after={"members": n}))
     s.commit()
 
 

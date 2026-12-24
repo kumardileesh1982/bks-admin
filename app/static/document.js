@@ -6,7 +6,7 @@
   const r = await res.json(), off = r.cancelled ? '<div class="rev">CANCELLED</div>' : '';
   if (r.kind === 'voucher') {
     box.innerHTML = `${letterhead('PAYMENT VOUCHER', false)}${off}<div class="line"><span>Voucher No: <b>${esc(r.number)}</b></span><span>Date: ${day(r.date)}</span></div>
-      <table class="plain"><tbody><tr><th>Paid to</th><td><b>${esc(r.name)}</b></td></tr><tr><th>On account of</th><td>${esc(r.about)}</td></tr><tr><th>Amount</th><td><b>BD ${r.total}</b></td></tr><tr><th>Paid by</th><td>${METHOD[r.method]}${r.reference ? `, ${esc(r.reference)}` : ''}</td></tr></tbody></table><p>${inWords(r.total)}</p>
+      <table class="plain"><tbody><tr><th>Paid to</th><td><b>${esc(r.name)}</b></td></tr><tr><th>On account of</th><td>${esc(r.about)}</td></tr><tr><th>Amount</th><td><b>BD ${r.total}</b></td></tr><tr><th>Paid by</th><td>${esc(r.method_text)}${r.reference ? `, ${esc(r.reference)}` : ''}</td></tr></tbody></table><p>${inWords(r.total)}</p>
       <div class="sign"><span>Prepared by (${esc(r.by)})</span><span>Approved by</span><span>Received by</span></div>`;
   } else {
     const vat = Number(r.vat) !== 0;

@@ -14,10 +14,12 @@ from sqlalchemy.orm import Session, selectinload
 
 from . import models as m
 from .api_access import excel
-from .api_members import METHODS, get_member, today
+from .api_ledgers import check
+from .api_members import get_member, today
 from .auth import require, require_any
 from .billing import ZERO, money
 from .deps import get_db
+from .pay import Part, read, words
 from .security import _secret
 from .services import BillingError, add_one_month, audit, next_number, next_receipt_no, preview_payment
 
@@ -154,7 +156,7 @@ def accrue_contracts(s: Session, day: date):
             end = min(end, c.end_date) if c.end_date else end
             made = make_lines([Line(text=c.title, rate=c.amount, vat_percent=c.vat_percent)])
             b = m.Bill(invoice_type=c.invoice_type, party_id=c.party_id, member_id=c.member_id, contract_id=c.id, period_from=start, period_to=end, due_date=start,
-                       created_by="system", **made)
+                       ledger_id=c.ledger_id, created_by="system", **made)
             s.add(b)
             c.made += 1
             if c.auto_invoice:
@@ -185,7 +187,7 @@ def _bill(b: m.Bill, who: dict, events: dict | None = None) -> dict:
     return {"id": b.id, "number": b.number, "type": b.invoice_type, "payer": _name(who, b), "party_id": b.party_id, "text": ", ".join(x["text"] for x in b.lines),
             "period_from": b.period_from, "period_to": b.period_to, "issue_date": b.issue_date, "due_date": b.due_date, "untaxed": f"{b.untaxed:.3f}", "vat": f"{b.vat:.3f}",
             "total": f"{b.total:.3f}", "balance": f"{left:.3f}", "state": state, "event_id": b.event_id, "event": (events or {}).get(b.event_id), "contract_id": b.contract_id,
-            "note": b.note, "cancel_reason": b.cancel_reason, "link": link("invoice", b.number) if b.number else None}
+            "note": b.note, "ledger_id": b.ledger_id, "cancel_reason": b.cancel_reason, "link": link("invoice", b.number) if b.number else None}
 
 
 def bills_for(s: Session, *where, limit: int = 1000) -> list[dict]:
@@ -243,6 +245,7 @@ class BillIn(Payer):
     lines: list[Line] = Field(min_length=1, max_length=50)
     due_date: date
     event_id: int | None = None
+    ledger_id: int | None = None
     note: str | None = Field(None, max_length=500)
 
 
@@ -253,7 +256,7 @@ def add_bill(body: BillIn, user: m.User = Depends(MANAGE), s: Session = Depends(
         _get(s, m.Event, body.event_id, "event")
     if body.due_date < today():
         raise HTTPException(422, "The due date has already passed")
-    b = m.Bill(invoice_type=body.invoice_type, event_id=body.event_id, due_date=body.due_date, note=body.note, created_by=user.username, **payer, **make_lines(body.lines))
+    b = m.Bill(invoice_type=body.invoice_type, event_id=body.event_id, due_date=body.due_date, note=body.note, ledger_id=check(s, body.ledger_id), created_by=user.username, **payer, **make_lines(body.lines))
     s.add(b)
     give_number(s, b, today())
     s.flush()
@@ -273,6 +276,19 @@ def invoice(bill_id: int, user: m.User = Depends(MANAGE), s: Session = Depends(g
         audit(s, user.username, "invoice", b.id, "issue", after={"number": b.number})
         s.commit()
     return {"number": b.number, "link": link("invoice", b.number)}
+
+
+class LedgerOf(BaseModel):
+    ledger_id: int
+
+
+@router.put("/bills/{bill_id}/ledger")
+def bill_ledger(bill_id: int, body: LedgerOf, user: m.User = Depends(MANAGE), s: Session = Depends(get_db)):
+    b = _get(s, m.Bill, bill_id, "bill", lock=True)
+    audit(s, user.username, "invoice", b.id, "ledger", before={"ledger_id": b.ledger_id}, after={"ledger_id": body.ledger_id})
+    b.ledger_id = check(s, body.ledger_id)
+    s.commit()
+    return {"ok": True}
 
 
 class Reason(BaseModel):
@@ -300,6 +316,7 @@ class ContractIn(Payer):
     amount: Decimal = Money3
     vat_percent: Vat
     auto_invoice: bool = False
+    ledger_id: int | None = None
 
 
 @router.get("/contracts")
@@ -324,6 +341,7 @@ def add_contract(body: ContractIn, user: m.User = Depends(MANAGE), s: Session = 
         raise HTTPException(422, "The end date is before the start date")
     if body.start_date < today() - timedelta(days=3660):
         raise HTTPException(422, "Check the start date")
+    check(s, body.ledger_id)
     c = m.Contract(**_payer(s, body), **body.model_dump(exclude={"party_id", "member_number"}), made=0, active=True)
     s.add(c)
     s.flush()
@@ -358,7 +376,9 @@ class PayBill(BaseModel):
 
 class ReceiptIn(Payer):
     payer_name: str | None = Field(None, max_length=200)  # someone who is not in any list
-    method: str
+    method: str | None = None
+    parts: list[Part] | None = Field(None, max_length=6)
+    ledger_id: int | None = None
     reference: str | None = Field(None, max_length=100)
     bills: list[PayBill] = Field([], max_length=100)
     about: str | None = Field(None, max_length=300)
@@ -369,8 +389,6 @@ class ReceiptIn(Payer):
 
 @router.post("/receipts", status_code=201)
 def receive(body: ReceiptIn, request: Request, tasks: BackgroundTasks, user: m.User = Depends(require("payments.receive")), s: Session = Depends(get_db)):
-    if body.method not in METHODS:
-        raise HTTPException(422, "Unknown payment method")
     payer = {} if body.payer_name and not body.party_id and not body.member_number else _payer(s, body)
     day, vat, allocations = today(), ZERO, []
     if body.bills:
@@ -379,6 +397,8 @@ def receive(body: ReceiptIn, request: Request, tasks: BackgroundTasks, user: m.U
             b = _get(s, m.Bill, x.id, "invoice", lock=True)
             if not payer or (b.party_id, b.member_id) != (payer.get("party_id"), payer.get("member_id")):
                 raise HTTPException(422, "All invoices must belong to the same payer")
+            if not b.number:
+                raise HTTPException(409, "Create the invoice first. A receipt is made from an invoice.")
             left = balance(b)
             if x.amount > left:
                 raise HTTPException(409, f"Only BD {left:.3f} is left on {b.number or b.lines[0]['text']}")
@@ -391,14 +411,15 @@ def receive(body: ReceiptIn, request: Request, tasks: BackgroundTasks, user: m.U
             raise HTTPException(422, "Fill in the amount, on account of, and VAT")
         amount, about = money(body.amount), body.about
         vat = body.amount * body.vat_percent / (100 + body.vat_percent)
+    how = read(s, body.parts, body.method, amount)
     name = body.payer_name or None
     if payer:
         name = s.get(m.Party, payer["party_id"]).name if "party_id" in payer else s.get(m.Member, payer["member_id"]).name
     if not body.force and s.scalar(select(m.Payment.id).where(
-            m.Payment.kind == "general", m.Payment.paid_on == day, m.Payment.amount == amount, m.Payment.payer_name == name, m.Payment.method == body.method,
+            m.Payment.kind == "general", m.Payment.paid_on == day, m.Payment.amount == amount, m.Payment.payer_name == name, m.Payment.method == how["method"],
             m.Payment.reverses_id.is_(None), m.Payment.id.not_in(select(m.Payment.reverses_id).where(m.Payment.reverses_id.is_not(None)))).limit(1)):
         raise HTTPException(409, "The same payer, amount and method is already saved today")
-    p = m.Payment(kind="general", payer_name=name, about=about, amount=amount, vat=vat.quantize(Decimal("0.001"), ROUND_HALF_UP), method=body.method, reference=body.reference or None,
+    p = m.Payment(kind="general", payer_name=name, about=about, amount=amount, vat=vat.quantize(Decimal("0.001"), ROUND_HALF_UP), **how, ledger_id=check(s, body.ledger_id) if not body.bills else None, reference=body.reference or None,
                   paid_on=day, receipt_no=next_receipt_no(s, day), created_by=user.username, **payer)
     s.add(p)
     s.flush()
@@ -411,14 +432,23 @@ def receive(body: ReceiptIn, request: Request, tasks: BackgroundTasks, user: m.U
 
 
 @router.get("/receipts")
-def receipts(q: str = "", day_from: date | None = None, day_to: date | None = None, user: m.User = Depends(require_any("payments.receive", "billing.view")),
-             s: Session = Depends(get_db)):
-    stmt = select(m.Payment).where(m.Payment.kind == "general", m.Payment.paid_on.between(day_from or today() - timedelta(days=30), day_to or today()))
+def receipts(q: str = "", kind: Literal["general", "subscription", "desk", "all"] = "general", day_from: date | None = None, day_to: date | None = None,
+             user: m.User = Depends(require_any("payments.receive", "billing.view")), s: Session = Depends(get_db)):
+    """Find a receipt. With a search text and no dates it looks through all of them."""
+    stmt = select(m.Payment, m.Member.name, m.Member.member_number).outerjoin(m.Member, m.Member.id == m.Payment.member_id)
+    if kind != "all":
+        stmt = stmt.where(m.Payment.kind == kind)
+    if day_from or day_to or not q.strip():
+        stmt = stmt.where(m.Payment.paid_on.between(day_from or today() - timedelta(days=30), day_to or today()))
     if q.strip():
         like = f"%{q.strip()}%"
-        stmt = stmt.where(or_(m.Payment.payer_name.ilike(like), m.Payment.about.ilike(like), m.Payment.receipt_no.ilike(like)))
-    return [{"receipt_no": p.receipt_no, "day": p.paid_on, "name": p.payer_name, "about": p.about, "amount": f"{p.amount:.3f}", "method": p.method, "by": p.created_by}
-            for p in s.scalars(stmt.order_by(m.Payment.id.desc()).limit(300))]
+        stmt = stmt.where(or_(m.Payment.payer_name.ilike(like), m.Payment.about.ilike(like), m.Payment.receipt_no.ilike(like), m.Member.name.ilike(like), m.Member.member_number == q.strip()))
+    rows = s.execute(stmt.order_by(m.Payment.id.desc()).limit(200)).all()
+    gone = set(s.scalars(select(m.Payment.reverses_id).where(m.Payment.reverses_id.in_([p.id for p, _, _ in rows])))) if rows else set()
+    names_ = dict(s.execute(select(m.Ledger.id, m.Ledger.name)).all())
+    return [{"receipt_no": p.receipt_no, "day": p.paid_on, "kind": p.kind, "name": p.payer_name or name, "member_number": number, "about": p.about or "Subscription", "amount": f"{p.amount:.3f}",
+             "method": p.method, "method_text": words(p), "by": p.created_by, "ledger": names_.get(p.ledger_id), "returned": p.id in gone, "is_return": p.reverses_id is not None, "reason": p.reason,
+             "settled": p.settlement_id is not None} for p, name, number in rows]
 
 
 # ---- vouchers ------------------------------------------------------------
@@ -428,22 +458,24 @@ class VoucherIn(BaseModel):
     party_id: int | None = None
     about: str = Field(min_length=2, max_length=300)
     amount: Decimal = Money3
-    method: str
+    method: str | None = None
+    parts: list[Part] | None = Field(None, max_length=6)
+    ledger_id: int | None = None
     reference: str | None = Field(None, max_length=100)
     force: bool = False
 
 
 @router.post("/vouchers", status_code=201)
 def add_voucher(body: VoucherIn, user: m.User = Depends(require("vouchers.create")), s: Session = Depends(get_db)):
-    if body.method not in METHODS:
-        raise HTTPException(422, "Unknown payment method")
+    how = read(s, body.parts, body.method, body.amount)
+    check(s, body.ledger_id, ("expense", "other", "income"))
     if body.party_id:
         _get(s, m.Party, body.party_id, "payer")
     day = today()
     if not body.force and s.scalar(select(m.Voucher.id).where(m.Voucher.paid_on == day, m.Voucher.amount == body.amount, m.Voucher.pay_to == body.pay_to,
                                                               m.Voucher.cancelled.is_(False)).limit(1)):
         raise HTTPException(409, "The same voucher is already saved today")
-    v = m.Voucher(number=next_number(s, m.Voucher.number, "PV", day), paid_on=day, created_by=user.username, **body.model_dump(exclude={"force"}))
+    v = m.Voucher(number=next_number(s, m.Voucher.number, "PV", day), paid_on=day, created_by=user.username, **body.model_dump(exclude={"force", "method", "parts"}), **how)
     s.add(v)
     s.flush()
     audit(s, user.username, "voucher", v.id, "add", after={"number": v.number, "pay_to": v.pay_to, "amount": str(v.amount)})
@@ -460,7 +492,7 @@ def vouchers(q: str = "", day_from: date | None = None, day_to: date | None = No
         stmt = stmt.where(or_(m.Voucher.pay_to.ilike(like), m.Voucher.about.ilike(like), m.Voucher.number.ilike(like)))
     rows = s.scalars(stmt.order_by(m.Voucher.id.desc()).limit(300)).all()
     return {"total": f"{sum((v.amount for v in rows if not v.cancelled), ZERO):.3f}",
-            "rows": [{"id": v.id, "number": v.number, "day": v.paid_on, "pay_to": v.pay_to, "about": v.about, "amount": f"{v.amount:.3f}", "method": v.method,
+            "rows": [{"id": v.id, "number": v.number, "day": v.paid_on, "pay_to": v.pay_to, "about": v.about, "amount": f"{v.amount:.3f}", "method": v.method, "method_text": words(v),
                       "reference": v.reference, "by": v.created_by, "cancelled": v.cancelled, "cancel_reason": v.cancel_reason, "link": link("voucher", v.number)} for v in rows]}
 
 
@@ -502,7 +534,7 @@ def document(kind: Literal["invoice", "voucher", "dues"], no: str, t: str, s: Se
         v = s.scalar(select(m.Voucher).where(m.Voucher.number == no))
         if v is None:
             raise HTTPException(404, "Not found")
-        return {"kind": kind, "number": v.number, "date": v.paid_on, "name": v.pay_to, "about": v.about, "total": f"{v.amount:.3f}", "method": v.method, "reference": v.reference,
+        return {"kind": kind, "number": v.number, "date": v.paid_on, "name": v.pay_to, "about": v.about, "total": f"{v.amount:.3f}", "method": v.method, "method_text": words(v), "reference": v.reference,
                 "by": v.created_by, "cancelled": v.cancelled}
     number, months, codes, day = no.split("~")
     member = get_member(s, number)

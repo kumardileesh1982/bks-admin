@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from . import models as m
@@ -171,12 +171,12 @@ def can_use_services(member: m.Member) -> bool:
 
 # ---- payments ------------------------------------------------------------
 def receive_payment(s: Session, member: m.Member, amount, method: str, paid_on: date, receipt_no: str, who: str,
-                    months: int = 1, codes: list[str] | None = None, force: bool = False) -> m.Payment:
+                    months: int = 1, codes: list[str] | None = None, force: bool = False, split: list | None = None, account_id: int | None = None) -> m.Payment:
     amount = money(amount)
     subs = [x for x in member.subscriptions if codes is None or x.key in codes]
     if not subs:
         raise BillingError("No matching subscription")
-    dup = s.scalar(select(m.Payment).where(m.Payment.member_id == member.id, m.Payment.amount == amount,
+    dup = s.scalar(select(m.Payment).where(m.Payment.member_id == member.id, m.Payment.kind == "subscription", m.Payment.amount == amount,
                                            m.Payment.paid_on == paid_on, m.Payment.method == method,
                                            m.Payment.reverses_id.is_(None),
                                            m.Payment.id.not_in(select(m.Payment.reverses_id).where(m.Payment.reverses_id.is_not(None)))).limit(1))
@@ -189,7 +189,7 @@ def receive_payment(s: Session, member: m.Member, amount, method: str, paid_on: 
     targets.sort(key=lambda p: (p.start_date, p.id))
     if amount > money(sum((balance(p) for p in targets), ZERO)):
         raise BillingError("The amount is more than the selected months")
-    pay = m.Payment(member_id=member.id, amount=amount, method=method, paid_on=paid_on, receipt_no=receipt_no, created_by=who)
+    pay = m.Payment(member_id=member.id, amount=amount, method=method, paid_on=paid_on, receipt_no=receipt_no, created_by=who, split=split, account_id=account_id)
     s.add(pay)
     s.flush()
     left = amount
@@ -211,7 +211,8 @@ def reverse_payment(s: Session, payment: m.Payment, reason: str, who: str, on: d
     rev = m.Payment(member_id=payment.member_id, amount=-payment.amount, method=payment.method, paid_on=on or payment.paid_on,
                     receipt_no=payment.receipt_no + "-R", reverses_id=payment.id, reason=reason, created_by=who, kind=payment.kind,
                     payer_name=payment.payer_name, party_id=payment.party_id, about=payment.about, reference=payment.reference, desk_id=payment.desk_id,
-                    vat=-payment.vat if payment.vat is not None else None)
+                    vat=-payment.vat if payment.vat is not None else None, account_id=payment.account_id, ledger_id=payment.ledger_id, details=payment.details,
+                    split=[{**x, "amount": f"{-Decimal(x['amount']):.3f}"} for x in payment.split] if payment.split else None)
     s.add(rev)
     s.flush()
     for a in list(payment.allocations):
@@ -222,6 +223,28 @@ def reverse_payment(s: Session, payment: m.Payment, reason: str, who: str, on: d
     s.flush()
     audit(s, who, "payment", payment.id, "reverse", after={"reversal": rev.id, "reason": reason})
     return rev
+
+
+def correct_paid_up_to(s: Session, sub: m.MemberSubscription, day: date):
+    """The admin corrects "paid up to". Months the system worked out are made again from the next day. Months with money stay untouched."""
+    start = day + timedelta(days=1)
+    s.flush()
+    s.expire(sub, ["periods"])
+    if any(p.start_date >= start and sum((a.amount for a in p.allocations), ZERO) > ZERO for p in sub.periods):
+        raise BillingError("A payment is saved for months after this date. Return that receipt first.")
+    kept = any(p.start_date == start for p in sub.periods)  # a month already starts on that day: it and the ones after it are right
+    for p in list(sub.periods):
+        if kept and p.start_date >= start:
+            p.waived = p.waived and p.start_date != start  # the admin says this month is the next one due
+        elif p.allocations or p.waived or any(x.waived for x in p.lines):
+            p.waived = p.waived or balance(p) > ZERO  # it has receipts or a waive off, so it stays in the history but is not due
+        else:
+            s.execute(delete(m.PeriodLine).where(m.PeriodLine.period_id == p.id))
+            s.execute(delete(m.Period).where(m.Period.id == p.id))
+    s.flush()
+    s.expire(sub, ["periods"])
+    if not kept:
+        sub.next_start, sub.anchor_day = start, start.day
 
 
 # ---- waive offs ----------------------------------------------------------

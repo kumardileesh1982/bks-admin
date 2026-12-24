@@ -15,7 +15,7 @@ from .api_members import today
 from .api_photos import data_url
 from .auth import require
 from .deps import get_db
-from .messaging import note_sent
+from .messaging import note_sent, number, write
 from .services import apply_expired_holds, audit
 
 router = APIRouter(prefix="/library")
@@ -249,7 +249,7 @@ def _receipt(s: Session, r: m.LibraryReceipt) -> dict:
     x = s.get(m.LibraryGuest, r.guest_id) if r.guest_id else s.get(m.Member, r.member_id)
     return {"no": r.number, "kind": r.kind, "day": r.day, "time": _utc(r.at).astimezone(BAHRAIN).strftime("%H:%M"), "guest": bool(r.guest_id),
             "name": x.name, "number": f"G-{x.id:04d}" if r.guest_id else x.member_number, "mobile": x.mobile or "", "old": "" if r.guest_id else x.old_member_number or "",
-            "email": "" if r.guest_id else x.email or "", "by": r.created_by, "lines": r.lines, "left": r.left, "can_email": mailer.ready()}
+            "email": "" if r.guest_id else x.email or "", "by": r.created_by, "lines": r.lines, "left": r.left, "can_email": bool(mailer.ready() and number(s, f"msg_{r.kind}_on") and number(s, "msg_email_on"))}
 
 
 def _save_receipt(s: Session, kind: str, body: Borrower, day: date, lines: list[dict], user: m.User) -> dict:
@@ -343,8 +343,10 @@ def email(no: str, body: Mail, tasks: BackgroundTasks, user: m.User = Depends(DE
              for i, l in enumerate(x["lines"], start=1)]
     end = ("Please return the books on or before the due date." if issue_ else
            "Still with you: " + ", ".join(f"{l['name']} (due {show(l['due'])})" for l in x["left"]) if x["left"] else "Thank you. No books are pending.")
-    text = "\n".join([f"Bahrain Keraleeya Samajam Library", f"Book {r.kind} receipt {x['no']}", "", f"Date: {show(r.day)}", f"Name: {x['name']}", f"Number: {x['number']}", "", *lines, "", end])
-    tasks.add_task(mailer.send, body.to, f"BKS Library {r.kind} receipt {x['no']}", text)
+    if not number(s, f"msg_{r.kind}_on") or not number(s, "msg_email_on"):
+        raise HTTPException(409, "This email is switched off in Messages")
+    subject, text = write(s, r.kind, {"name": x["name"], "number": x["number"], "receipt": x["no"], "date": show(r.day), "books": "\n".join(lines), "left": end})
+    tasks.add_task(mailer.send, body.to, subject, text)
     note_sent(s, "library", body.to, user.username, r.member_id, today())
     audit(s, user.username, "library_receipt", r.id, "email")
     s.commit()

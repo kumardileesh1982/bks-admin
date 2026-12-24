@@ -26,6 +26,7 @@ router = APIRouter()
 # ---- settings ------------------------------------------------------------
 SETTINGS = {  # key: (label, default, lowest, highest)
     "grace_days": ("Grace days at the gate after the paid-up-to date", "0", 0, 365),
+    "child_age": ("Highest age of a child in the family list. The card stops after this age", "25", 1, 60),
     "library_days": ("Library: days a book can be kept", "14", 1, 365),
     "library_limit": ("Library: books one person can hold", "3", 1, 50),
     "library_deposit": ("Library: guest deposit (BD)", "25.000", 0, 1000),
@@ -67,7 +68,6 @@ def save_settings(body: dict[str, str], user: m.User = Depends(require("users.ma
 
 # ---- dashboard -----------------------------------------------------------
 CARDS = {  # code: (title, permissions that may see it)
-    "collection": ("Collected today", ("payments.receive", "reports.view")),
     "dues": ("Membership dues", ("payments.receive", "reports.view", "members.edit")),
     "badminton": ("Badminton dues", ("badminton.view", "payments.receive", "reports.view")),
     "members": ("Members", ("members.view",)),
@@ -100,10 +100,7 @@ def dashboard(user: m.User = Depends(current_user), s: Session = Depends(get_db)
     owed = dues(s, day, day) if {"dues", "badminton"} & set(show) else []
     for code in show:
         card = {"code": code, "title": CARDS[code][0], "rows": [], "link": None, "big": None}
-        if code == "collection":
-            rows = s.execute(select(m.Payment.method, func.sum(m.Payment.amount)).where(m.Payment.paid_on == day, m.Payment.kind != "desk").group_by(m.Payment.method)).all()
-            card.update(big=f"BD {sum((money(v) for _, v in rows), Decimal(0)):.3f}", rows=[[k, f"BD {money(v):.3f}"] for k, v in sorted(rows)], link="#/collection")
-        elif code in ("dues", "badminton"):
+        if code in ("dues", "badminton"):
             mine = [x for x in owed if (x["code"] == "badminton") == (code == "badminton")]
             card.update(big=f"BD {sum((x['due'] for x in mine), Decimal(0)):.3f}", link="#/dues" + ("/badminton" if code == "badminton" else ""),
                         rows=[["People with dues", str(len({x["member_number"] for x in mine}))], ["3 months or more", str(sum(x["months"] >= 3 for x in mine))]])
@@ -127,7 +124,7 @@ def dashboard(user: m.User = Depends(current_user), s: Session = Depends(get_db)
             card.update(big=f"BD {sum(each.values(), Decimal(0)):.3f}", rows=[[k, f"BD {v:.3f}"] for k, v in each.items()], link="#/desks" if allowed(role, "desks.receive") else None)
         elif code == "events":
             card.update(link="#/events", rows=[[e.name, f"{e.day:%d/%m}" + (f", {e.starts}" if e.starts else "")] for e in s.scalars(
-                select(m.Event).where(m.Event.day >= day, m.Event.cancelled.is_(False)).order_by(m.Event.day, m.Event.starts).limit(4))])
+                select(m.Event).where(m.Event.end_day >= day, m.Event.cancelled.is_(False)).order_by(m.Event.day, m.Event.starts).limit(4))])
         elif code == "access":
             sub = _log_query(day, day, "", "", None).where(m.AccessLog.source != "test").order_by(None).subquery()
             n = dict(s.execute(select(sub.c.allowed, func.count()).group_by(sub.c.allowed)).all())
@@ -167,28 +164,30 @@ def save_dashboard(body: Cards, user: m.User = Depends(require("users.manage")),
 
 
 # ---- dues list -----------------------------------------------------------
-def _dues(user: m.User, s: Session, day: date | None, code: str, inactive: bool) -> tuple[date, list[dict]]:
+def _dues(user: m.User, s: Session, day: date | None, code: str, inactive: bool, months: int = 0, q: str = "") -> tuple[date, list[dict]]:
     day = day or today()
     if day > today() + timedelta(days=366):
         raise HTTPException(422, "Choose a date within one year")
     if not any(allowed(user.role, p) for p in ("payments.receive", "reports.view", "members.edit")):
         code = "badminton"  # a badminton login sees only badminton
-    return day, dues(s, day, today(), code or None, only_active=not inactive)
+    rows, q = dues(s, day, today(), code or None, only_active=not inactive), q.strip().lower()
+    return day, [x for x in rows if x["months"] >= months and (not q or any(q in str(x[k] or "").lower() for k in ("name", "member_number", "old_member_number", "mobile")))]
 
 
 SEE_DUES = require_any("payments.receive", "reports.view", "members.edit", "badminton.view")
 
 
 @router.get("/reports/dues")
-def dues_list(day: date | None = None, code: str = "", inactive: bool = False, user: m.User = Depends(SEE_DUES), s: Session = Depends(get_db)):
-    day, rows = _dues(user, s, day, code, inactive)
+def dues_list(day: date | None = None, code: str = "", inactive: bool = False, months: int = 0, q: str = "", user: m.User = Depends(SEE_DUES), s: Session = Depends(get_db)):
+    day, rows = _dues(user, s, day, code, inactive, months, q)
     return {"day": day, "total": f"{sum((x['due'] for x in rows), Decimal(0)):.3f}", "people": len({x["member_number"] for x in rows}),
-            "rows": [{**x, "due": f"{x['due']:.3f}"} for x in rows]}
+            "total_rows": len(rows),
+            "rows": [{**x, "due": f"{x['due']:.3f}"} for x in rows[:300]]}
 
 
 @router.get("/reports/dues.xlsx")
-def dues_file(day: date | None = None, code: str = "", inactive: bool = False, user: m.User = Depends(SEE_DUES), s: Session = Depends(get_db)):
-    day, rows = _dues(user, s, day, code, inactive)
+def dues_file(day: date | None = None, code: str = "", inactive: bool = False, months: int = 0, user: m.User = Depends(SEE_DUES), s: Session = Depends(get_db)):
+    day, rows = _dues(user, s, day, code, inactive, months)
     audit(s, user.username, "system", 0, "export_dues", after={"day": str(day), "rows": len(rows)})
     s.commit()
     return excel(["Member number", "Old number", "Name", "Mobile", "Email", "Status", "Subscription", "Paid up to", "Months due", "Amount due (BD)"],

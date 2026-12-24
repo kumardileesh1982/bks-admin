@@ -8,7 +8,7 @@ const show = x => {
   box.className = 'slide' + (x.kind === 'sponsors' ? ' logo' : pic ? '' : ' no');
   box.style.animation = 'none'; void box.offsetWidth; box.style.animation = '';
   if (x.kind === 'sponsors') box.innerHTML = `${pic}<div><p class="kind">Our sponsor</p><h1>${esc(x.title)}</h1></div>`;
-  if (x.kind === 'events') box.innerHTML = `${pic}<div><p class="kind">Coming event</p><h1>${esc(x.title)}</h1><p><b>${day(x.day)}</b>${x.time ? '<br>' + esc(x.time) : ''}${x.venue ? '<br>' + esc(x.venue) : ''}</p>${x.text ? `<p>${esc(x.text.slice(0, 220))}</p>` : ''}</div>`;
+  if (x.kind === 'events') box.innerHTML = `${pic}<div><p class="kind">Coming event</p><h1>${esc(x.title)}</h1><p><b>${day(x.day)}${x.end_day && x.end_day !== x.day ? '<br>to ' + day(x.end_day) : ''}</b>${x.time ? '<br>' + esc(x.time) : ''}${x.venue ? '<br>' + esc(x.venue) : ''}</p>${x.text ? `<p>${esc(x.text.slice(0, 220))}</p>` : ''}</div>`;
   if (x.kind === 'offers') box.innerHTML = `${pic}<div><p class="kind">${esc(x.label)} for BKS members</p><h1>${esc(x.title)}</h1><p>${x.sponsor ? `<b>${esc(x.sponsor)}</b><br>` : ''}${esc((x.text || '').slice(0, 220))}</p><p>${x.note ? esc(x.note) + '. ' : ''}Until ${day(x.until)}</p></div>`;
   if (x.kind === 'notices') box.innerHTML = `${pic}<div><p class="kind">Notice</p><h1>${esc(x.title)}</h1>${x.text ? `<p>${esc(x.text.slice(0, 420))}</p>` : ''}</div>`;
 };

@@ -150,6 +150,10 @@ class Payment(Base):
     reference: Mapped[str | None] = mapped_column(String(100))  # cheque or transfer number
     desk_id: Mapped[int | None] = mapped_column(Integer)
     settlement_id: Mapped[int | None] = mapped_column(Integer)
+    split: Mapped[list | None] = mapped_column(JSON)  # method "split": [{method, amount, account_id}]
+    account_id: Mapped[int | None] = mapped_column(Integer)  # the bank account (a ledger), when there is no split
+    ledger_id: Mapped[int | None] = mapped_column(Integer)  # general receipts without an invoice
+    details: Mapped[dict | None] = mapped_column(JSON)  # desk receipts: items, member, discount, month
     allocations: Mapped[list["Allocation"]] = relationship()
 
 
@@ -244,6 +248,9 @@ class Event(Base):
     venue: Mapped[str | None] = mapped_column(String(100))
     starts: Mapped[str | None] = mapped_column(String(5))  # 18:00
     ends: Mapped[str | None] = mapped_column(String(5))
+    end_day: Mapped[date | None] = mapped_column(Date)  # always filled; the same as day for a one-day event
+    entry: Mapped[str] = mapped_column(String(20), default="guests_members", server_default="guests_members")  # see access_rules.MODES, or open
+    form: Mapped[dict | None] = mapped_column(JSON)  # the registration form: open, ask_member, ask_persons, fields
     crowd: Mapped[int | None] = mapped_column(Integer)
     facilities: Mapped[list | None] = mapped_column(JSON)
     public: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
@@ -262,6 +269,8 @@ class EventPass(Base):
     status: Mapped[str] = mapped_column(String(10), default="pending")  # pending, issued, cancelled
     code: Mapped[str | None] = mapped_column(String(40), unique=True)
     used: Mapped[bool] = mapped_column(Boolean, default=False)
+    member_id: Mapped[int | None] = mapped_column(Integer)  # when a member registered
+    answers: Mapped[dict | None] = mapped_column(JSON)
 
 
 class AccessLog(Base):
@@ -292,6 +301,8 @@ class AccessDevice(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_seen: Mapped[int | None] = mapped_column(Integer)  # unix seconds
     last_error: Mapped[str | None] = mapped_column(String(300))
+    mode: Mapped[str] = mapped_column(String(20), default="guests_members", server_default="guests_members")  # who may enter here
+    event_id: Mapped[int | None] = mapped_column(Integer)  # only registrations of this event count
     synced: Mapped[int | None] = mapped_column(Integer)  # people or plates now held by the device
 
 
@@ -375,6 +386,10 @@ class FamilyMember(Base):
     profession: Mapped[str | None] = mapped_column(String(100))
     designation: Mapped[str | None] = mapped_column(String(100))
     company_name: Mapped[str | None] = mapped_column(String(200))
+    in_bahrain: Mapped[bool | None] = mapped_column(Boolean)  # empty: not asked yet
+    working: Mapped[bool | None] = mapped_column(Boolean)  # spouse only
+    interests: Mapped[str | None] = mapped_column(String(500))
+    school: Mapped[str | None] = mapped_column(String(200))  # child only
 
 
 class MemberLogin(Base):
@@ -444,6 +459,7 @@ class Contract(Base):
     amount: Mapped[Decimal] = mapped_column(Money)  # for one period, before VAT
     vat_percent: Mapped[int] = mapped_column(Integer)
     auto_invoice: Mapped[bool] = mapped_column(Boolean, default=False)
+    ledger_id: Mapped[int | None] = mapped_column(Integer)
     made: Mapped[int] = mapped_column(Integer, default=0)  # periods already turned into bills
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
@@ -467,6 +483,7 @@ class Bill(Base):
     vat: Mapped[Decimal] = mapped_column(Money)
     total: Mapped[Decimal] = mapped_column(Money)
     note: Mapped[str | None] = mapped_column(String(500))
+    ledger_id: Mapped[int | None] = mapped_column(Integer)
     cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
     cancel_reason: Mapped[str | None] = mapped_column(String(300))
     created_by: Mapped[str] = mapped_column(String(100))
@@ -493,6 +510,9 @@ class Voucher(Base):
     method: Mapped[str] = mapped_column(String(20))
     reference: Mapped[str | None] = mapped_column(String(100))
     paid_on: Mapped[date] = mapped_column(Date)
+    split: Mapped[list | None] = mapped_column(JSON)
+    account_id: Mapped[int | None] = mapped_column(Integer)
+    ledger_id: Mapped[int | None] = mapped_column(Integer)
     cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
     cancel_reason: Mapped[str | None] = mapped_column(String(300))
     created_by: Mapped[str] = mapped_column(String(100))
@@ -503,6 +523,32 @@ class Desk(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    config: Mapped[dict | None] = mapped_column(JSON)  # what the payment window asks: see api_desks.CONFIG
+
+
+class Ledger(Base):
+    """A ledger, with its exact name in Tally. Bank accounts are ledgers too."""
+    __tablename__ = "ledgers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), unique=True)
+    kind: Mapped[str] = mapped_column(String(10))  # income, expense, bank, cash or other
+    purpose: Mapped[str | None] = mapped_column(String(200))  # what a bank account is for
+    bank_id: Mapped[int | None] = mapped_column(Integer)  # the bank account money of this ledger usually goes to
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class OldPayment(Base):
+    """A payment made in the old software. For information only: it is never counted in the money of this system."""
+    __tablename__ = "old_payments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), index=True)
+    number: Mapped[str] = mapped_column(String(50), index=True)
+    invoice_date: Mapped[date | None] = mapped_column(Date)
+    paid_on: Mapped[date | None] = mapped_column(Date)
+    paid_till: Mapped[date | None] = mapped_column(Date)
+    amount: Mapped[Decimal | None] = mapped_column(Money)
+    method: Mapped[str | None] = mapped_column(String(50))
+    about: Mapped[str | None] = mapped_column(String(300))
 
 
 class Settlement(Base):

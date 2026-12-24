@@ -48,7 +48,8 @@ def overview(months: int = 1, user: m.User = Depends(SEND), s: Session = Depends
     error = s.get(m.Setting, "msg_error")
     return {"ready": len(x["ready"]), "no_email": x["no_email"][:300], "no_email_count": len(x["no_email"]), "recent": x["recent"], "waiting": waiting, "plan": plan,
             "sent_today": used, "limit": limit, "email_ready": mailer.ready(), "sms_ready": g.sms_ready(), "error": error.value if error and error.value else None,
-            "whatsapp_today": g.sent_today(s, "whatsapp", day), "settings": {k: g.number(s, k) for k in g.SETTINGS}}
+            "whatsapp_today": g.sent_today(s, "whatsapp", day), "settings": {k: g.number(s, k) for k in g.SETTINGS}, "profile": len(g.profile_ready(s, day)),
+            "profile_waiting": s.scalar(select(func.count()).select_from(m.Message).where(m.Message.kind == "profile", m.Message.status == "queued"))}
 
 
 @router.get("/messages/settings")
@@ -89,7 +90,7 @@ def save_text(key: str, body: TextIn, user: m.User = Depends(ADMIN), s: Session 
 
 
 SAMPLE = {"name": "Sample Member", "number": "10245", "amount": "5.500", "details": "Membership: paid up to 31/10/2026, 2 months, BD 5.500", "paid up to": "31/10/2026", "receipt": "BKS-2026-000123",
-          "link": "https://example.com"}
+          "link": "https://example.com", "books": "1. Sample Book (Book no. 12) - return by 31/12/2026", "date": "17/12/2026", "left": "No books are pending.", "code": "123456", "missing": "- WhatsApp number\n- Blood group"}
 
 
 class Test(BaseModel):
@@ -122,6 +123,8 @@ def start(body: Start, request: Request, tasks: BackgroundTasks, user: m.User = 
         raise HTTPException(409, "Email is not set up yet. Ask the admin to add the BKS mail account in Render.")
     if not g.number(s, "msg_email_on"):
         raise HTTPException(409, "Email is switched off in the settings")
+    if not g.number(s, "msg_due_on"):
+        raise HTTPException(409, "Due reminders are switched off in the settings")
     _remember_site(request, s)
     n = g.start_reminders(s, today(), body.months, user.username)
     s.merge(m.Setting(key="msg_pause", value="0"))
@@ -132,10 +135,25 @@ def start(body: Start, request: Request, tasks: BackgroundTasks, user: m.User = 
     return {"queued": n}
 
 
+@router.post("/messages/profile")
+def start_profile(tasks: BackgroundTasks, user: m.User = Depends(SEND), s: Session = Depends(get_db)):
+    """Ask members to complete their details."""
+    if not mailer.ready():
+        raise HTTPException(409, "Email is not set up yet. Ask the admin to add the BKS mail account in Render.")
+    if not g.number(s, "msg_email_on") or not g.number(s, "msg_profile_on"):
+        raise HTTPException(409, "Profile update reminders are switched off in the settings")
+    n = g.start_profile(s, today(), user.username)
+    s.merge(m.Setting(key="msg_retry", value="0"))
+    audit(s, user.username, "message", 0, "profile_reminders", after={"members": n})
+    s.commit()
+    tasks.add_task(send_now)
+    return {"queued": n}
+
+
 @router.post("/messages/reminders/{action}")
 def control(action: Literal["pause", "continue", "stop"], user: m.User = Depends(SEND), s: Session = Depends(get_db)):
     if action == "stop":
-        n = s.execute(update(m.Message).where(m.Message.kind == "due", m.Message.status == "queued").values(status="stopped")).rowcount
+        n = s.execute(update(m.Message).where(m.Message.kind.in_(("due", "profile")), m.Message.status == "queued").values(status="stopped")).rowcount
     else:
         n = 0
         s.merge(m.Setting(key="msg_pause", value="1" if action == "pause" else "0"))

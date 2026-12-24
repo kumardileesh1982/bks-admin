@@ -11,31 +11,32 @@ function verdict(p) {
   return `<span class="tag wa">Blocked: ${esc(p.reason)}</span>${p.manual_reason ? `<div class="mu">${esc(p.manual_reason)}</div>` : ''}`;
 }
 
-export async function accessView(tab = 'people') {
-  const r = await api('/access');
+export async function accessView(tab = 'people', totals = false) {
+  const r = await api('/access' + (totals ? '?totals=true' : ''));
   const manage = can('access.manage');
-  const names = {people: 'People', vehicles: 'Vehicles', devices: 'Gates and cameras', log: 'Entry log'};
+  const names = {people: 'People', vehicles: 'Vehicles', mode: 'Entry mode', devices: 'Gates and cameras', log: 'Entry log'};
   if (!names[tab]) tab = 'people';
   const g = r.gateway, linked = g.seen && Date.now() / 1000 - g.seen < 300;
   const real = r.devices.filter(d => !d.practice);
   const bad = real.filter(d => !d.online).length;
   const link = !real.length ? ['No devices yet', 'Practice gates only'] : !linked ? ['Not connected', g.seen ? 'Gateway PC last seen ' + time(g.seen * 1000) : 'Set up the gateway PC'] : bad ? [`${bad} with a problem`, 'See Gates and cameras'] : ['Connected', 'All devices answer'];
   shell(`<div><h1>Access control</h1><div class="mu">Who may enter by door and by vehicle</div></div><div id="xe"></div>
-    <div class="stats"><div class="card"><div class="mu">Members allowed</div><div class="big">${r.members.allowed}</div><div class="mu">Family: ${r.family.allowed}</div></div>
+    ${r.totals ? `<div class="stats"><div class="card"><div class="mu">Members allowed</div><div class="big">${r.members.allowed}</div><div class="mu">Family: ${r.family.allowed}</div></div>
       <div class="card"><div class="mu">Members blocked</div><div class="big">${r.members.blocked}</div><div class="mu">Dues, on hold or left. Family: ${r.family.blocked}</div></div>
       <div class="card"><div class="mu">Allowed or blocked by staff</div><div class="big">${r.manual}</div><div class="mu">Vehicles listed: ${r.vehicles}</div></div>
-      <div class="card"><div class="mu">Devices</div><div class="big">${link[0]}</div><div class="mu">${esc(link[1])}</div></div></div>
+      <div class="card"><div class="mu">Devices</div><div class="big">${link[0]}</div><div class="mu">${esc(link[1])}</div></div></div>` : `<div class="tabs"><span class="mu">Devices: ${link[0]}. ${esc(link[1])}</span><button class="btn s" id="tot">Show the totals</button></div>`}
     ${r.cards_to_prepare && manage ? `<div class="msg wa" style="margin:0;display:flex;gap:16px;align-items:center;flex-wrap:wrap"><span style="flex:1">${r.cards_to_prepare} active people have no card, or an old card that the door readers cannot hold. New cards replace the old QR codes.</span><button class="btn s" id="pc">Prepare cards</button></div>` : ''}
     <div class="tabs">${Object.entries(names).map(([k, n]) => `<a class="btn ${k === tab ? 'p' : ''}" href="#/access/${k}">${n}</a>`).join('')}</div><div id="tab" style="display:flex;flex-direction:column;gap:20px"></div>`);
-  if ($('pc')) $('pc').onclick = () => act(() => post('/access/cards/prepare'), () => accessView(tab));
-  await ({people: () => peopleTab(false, r), vehicles: () => peopleTab(true, r), devices: () => devicesTab(r), log: () => logTab(r)})[tab]();
+  if ($('tot')) $('tot').onclick = () => { $('tot').disabled = true; act(() => accessView(tab, true), async () => {}); };
+  if ($('pc')) $('pc').onclick = () => act(() => post('/access/cards/prepare'), () => accessView(tab, true));
+  await ({people: () => peopleTab(false, r), vehicles: () => peopleTab(true, r), mode: () => modeTab(r), devices: () => devicesTab(r), log: () => logTab(r)})[tab]();
 }
 
 function peopleTab(vehicles, r) {
   $('tab').innerHTML = `<section class="card"><div class="tabs"><input id="pq" type="search" placeholder="${vehicles ? 'Number plate, name or member number' : 'Name or member number'}" aria-label="Search" style="flex:1;min-width:220px">
-      <select id="ps" aria-label="Show" style="width:auto"><option value="all">Everyone</option><option value="allowed">Allowed</option><option value="blocked">Blocked</option><option value="manual">Set by staff</option></select></div>
+      <select id="ps" aria-label="Show" style="width:auto"><option value="all">Everyone</option><option value="allowed">Allowed</option><option value="blocked">Blocked</option><option value="manual">Set by staff</option></select><button class="btn p" id="pgo">Search</button></div>${vehicles ? '' : '<p class="mu">Type at least two letters or numbers and press Search. With Set by staff no word is needed.</p>'}
       <div id="pl" class="scroll" style="margin-top:12px"></div></section>
-    ${vehicles ? '' : `<section class="card"><h2>Rule</h2><div class="mu">A member may enter while the membership is paid, plus the grace days. On hold or left is always blocked. Spouse and children follow the member, and a child's card stops at 18 unless an exception is given.</div>
+    ${vehicles ? '' : `<section class="card"><h2>Rule</h2><div class="mu">A member may enter while the membership is paid, plus the grace days. On hold or left is always blocked. Spouse and children follow the member, and a child's card stops after the age limit in Settings.</div>
       <label class="f" style="max-width:220px">Grace days after the paid-up-to date<input id="gd" type="number" min="0" max="365" value="${r.grace_days}" ${can('access.manage') ? '' : 'disabled'}></label>
       ${can('access.manage') ? '<button class="btn" id="gs" style="margin-top:12px">Save grace days</button>' : ''}</section>`}`;
   let turn = 0;
@@ -48,12 +49,34 @@ function peopleTab(vehicles, r) {
       <td>${vehicles ? p.plates.map(esc).join('<br>') : {ok: 'Ready', none: 'No card', old: 'Old card'}[p.card]}</td><td>${date(p.paid_up_to)}</td><td>${verdict(p)}</td></tr>`).join('')}</tbody></table>
       ${x.total > x.rows.length ? `<p class="mu">Showing ${x.rows.length} of ${x.total}. Search to see others.</p>` : ''}` : `<p class="mu">${vehicles && !jf('pq') ? 'No vehicles yet. Add the numbers in the member details, Vehicles.' : 'Nobody found.'}</p>`;
   };
-  const run = () => load().catch(e => showError($('xe'), e));
-  let timer;
-  $('pq').oninput = () => { clearTimeout(timer); timer = setTimeout(run, 300); };
-  $('ps').onchange = run;
+  const run = async () => {
+    $('xe').innerHTML = '';
+    if (jf('pq').length < 2 && $('ps').value !== 'manual') { showError($('xe'), new Error('Type at least two letters or numbers, then press Search')); return; }
+    $('pgo').disabled = true;
+    try { await load(); } catch (e) { showError($('xe'), e); }
+    if ($('pgo')) $('pgo').disabled = false;
+  };
+  $('pgo').onclick = run;
+  $('pq').onkeydown = e => { if (e.key === 'Enter') run(); };
   if ($('gs')) $('gs').onclick = () => act(() => api('/access/grace', {method: 'PUT', body: {days: Number(jf('gd'))}}), () => accessView('people'));
-  return load();
+}
+
+/* Who may enter at each place: the gate check page and every gate. */
+async function modeTab(r) {
+  const x = await api('/access/modes'), manage = can('access.manage');
+  const places = [{id: '', name: 'Main entrance (the gate check page)', ...x.screen}, ...r.devices.map(d => ({id: d.id, name: d.name, mode: d.mode, event_id: d.event_id}))];
+  const pick = (list, now) => list.map(([v, n]) => `<option value="${v}" ${String(v) === String(now ?? '') ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  $('tab').innerHTML = `<section class="card"><h2>Who may enter</h2><div class="mu">The normal choice is Registered guests and members. Change it only for a special day, and change it back afterwards. On hold and unpaid members never enter, in any mode. The guard can also choose an event on the gate check page, and then the rule of that event is used.</div>
+    ${places.map(p => `<div class="row" data-pl="${p.id}" style="flex-wrap:wrap"><b style="flex:1;min-width:200px">${esc(p.name)}</b><select class="md" aria-label="Entry mode of ${esc(p.name)}" style="width:auto" ${manage ? '' : 'disabled'}>${pick(x.modes.map(m => [m.code, m.name]), p.mode)}</select><select class="ev_" aria-label="Event for ${esc(p.name)}" style="width:auto;max-width:260px" ${manage ? '' : 'disabled'}>${pick([['', 'Registered for any event today'], ...x.coming.map(e => [e.id, `Only: ${e.name}, ${date(e.day)}`])], p.event_id)}</select>${manage ? '<button class="btn s sv">Save</button>' : ''}<div class="an" style="flex-basis:100%"></div></div>`).join('')}</section>
+    <section class="card"><h2>The four modes</h2><div class="row"><b>Members only</b><span class="mu">Members and their family, with their own card. No passes.</span></div><div class="row"><b>Registered guests and members</b><span class="mu">Members with their card, guests with an event pass.</span></div><div class="row"><b>Registered guests only</b><span class="mu">Only people registered for the event.</span></div><div class="row"><b>Registered members only</b><span class="mu">Only members who registered for the event.</span></div></section>`;
+  document.querySelectorAll('[data-pl]').forEach(box => {
+    const sync = () => { box.querySelector('.ev_').hidden = box.querySelector('.md').value === 'members'; };
+    box.querySelector('.md').onchange = sync; sync();
+    if (manage) box.querySelector('.sv').onclick = async () => {
+      const mode = box.querySelector('.md').value, out = box.querySelector('.an');
+      try { await api('/access/mode', {method: 'PUT', body: {mode, event_id: mode === 'members' ? null : Number(box.querySelector('.ev_').value) || null, device_id: Number(box.dataset.pl) || null}}); out.innerHTML = '<div class="msg ok">Saved.</div>'; } catch (e) { showError(out, e); }
+    };
+  });
 }
 
 function deviceForm(d) {
@@ -159,8 +182,10 @@ export async function memberAccess(number, box) {
 }
 
 /* A simple full page for the guard or front desk: scan and see a large answer. */
-export function gateView() {
+export async function gateView() {
+  const M = await api('/access/modes'), name = code => M.modes.find(x => x.code === code)?.name;
   shell(`<div class="gate"><h1>Gate check</h1><div class="mu">Scan the card QR or event pass, or type a number plate and press Enter</div>
+    <select id="ge" aria-label="Checking for" style="margin-top:20px"><option value="">Main entrance: ${esc(name(M.screen.mode))}</option>${M.events.map(e => `<option value="${e.id}">${esc(e.name)}: ${esc(e.mode_name)}</option>`).join('')}</select>
     <input id="gq" autocomplete="off" aria-label="QR or number plate" style="margin-top:20px" autofocus>
     <div class="tabs" style="justify-content:center;margin-top:12px"><button class="btn p" id="gc">Check</button><button class="btn" id="gv" hidden>Use the camera</button></div><video id="cam" hidden playsinline muted></video><div id="gr" aria-live="assertive"></div></div>`);
   const q = $('gq'), out = $('gr');
@@ -169,13 +194,14 @@ export function gateView() {
     if (!code || busy) return;
     busy = true;
     try {
-      const x = await post('/access/check', {code});
+      const x = await post('/access/check', {code, event_id: Number($('ge').value) || null});
       out.innerHTML = `<div class="res ${x.allowed ? 'ok' : 'er'}">${x.photo ? `<img src="${x.photo}" alt="Photo of the card holder">` : ''}<b>${x.allowed ? 'ALLOWED' : 'STOP'}</b>${esc(x.who)}<div>${esc(x.reason === 'OK' ? '' : x.reason)}</div></div>`;
     } catch (e) { showError(out, e); }
     q.value = ''; q.focus(); busy = false;
   };
   q.onkeydown = e => { if (e.key === 'Enter') check(q.value.trim()); };
   $('gc').onclick = () => check(q.value.trim());
+  $('ge').onchange = () => { out.innerHTML = ''; q.focus(); };
   if (!('BarcodeDetector' in window) || !navigator.mediaDevices) return;
   $('gv').hidden = false;
   $('gv').onclick = async () => {

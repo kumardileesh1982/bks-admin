@@ -1,6 +1,7 @@
 /* Member search: filters, select across pages, and Excel export with chosen columns. */
 import { api, bd, can, date, download, esc, shell, showError } from './app.js';
 import { openDialog } from './library.js';
+import { press } from './ui.js';
 
 const $ = id => document.getElementById(id);
 const words = r => (r[0].toUpperCase() + r.slice(1)).replaceAll('_', ' ');
@@ -13,52 +14,61 @@ const CHOICES = {
   missing: ['Missing', [['email', 'Email'], ['mobile', 'Mobile'], ['whatsapp', 'WhatsApp'], ['cpr', 'CPR'], ['date_of_birth', 'Date of birth'], ['photo', 'Photo'], ['card', 'QR card'], ['membership', 'Membership subscription']]],
 };
 const RANGES = [['joined_from', 'Joined from', 'date'], ['joined_to', 'Joined to', 'date'], ['paid_from', 'Paid up to, from', 'date'], ['paid_to', 'Paid up to, to', 'date'], ['age_from', 'Age from', 'number'], ['age_to', 'Age to', 'number']];
-const MAIN = ['blood_group', 'profession', 'kerala_district'];
 const SORTS = [['name', 'Name'], ['member_number', 'Member number'], ['paid_up_to', 'Paid up to, oldest first'], ['amount_due', 'Amount due, highest first'], ['date_joined', 'Date joined, oldest first']];
 const COMMON = ['category', 'member_number', 'old_member_number', 'name', 'status', 'mobile', 'email', 'company_name', 'subscriptions', 'paid_up_to', 'months_due', 'amount_due'];
-let F = {who: 'member', q: '', sort: 'name', page: 0, pick: {}}, chosen = new Set();  // kept while moving between pages
+let F = {who: 'member', q: '', sort: 'name', page: 0, pick: {}}, chosen = new Set(), ready = false;  // kept while moving between pages
 
-export function searchFor(q) { F = {who: 'member', q, sort: 'name', page: 0, pick: {}}; chosen.clear(); }
+export function searchFor(q) { F = {who: 'member', q, sort: 'name', page: 0, pick: {}}; chosen.clear(); ready = !!q; }
 export function forget() { searchFor(''); }
 
 export async function membersView() {
-  shell(`<div><h1>Members</h1><div class="mu">Choose Category to see spouses and children. They are associate members and have their own profiles.</div></div><div id="xe"></div><section class="card lib" id="mf">Loading...</section><section class="card lib" id="ml">Loading...</section>`);
-  const [cats, types] = await Promise.all([api('/members/categories'), api('/settings/subscriptions')]);
+  shell(`<div><h1>Members</h1><div class="mu">Choose Category to see spouses and children. They are associate members and have their own profiles.</div></div><div id="xe"></div><section class="card lib" id="mf">Loading...</section><section class="card lib" id="ml"></section>`);
+  const types = await api('/settings/subscriptions');
+  let cats = [];
   if (!$('mf')) return;
-  const cat = Object.fromEntries(cats.map(c => [c.key, c]));
+  let cat = {};
   const options = (list, now) => '<option value="">All</option>' + list.map(([v, n]) => `<option value="${esc(v)}" ${v === now ? 'selected' : ''}>${esc(n)}</option>`).join('');
   const simple = k => `<div class="f"><label for="f_${k}">${CHOICES[k][0]}</label><select id="f_${k}" data-f="${k}">${options(CHOICES[k][1], F[k])}</select></div>`;
   const values = c => [...c.values.map(v => [v.value, `${v.value} (${v.count})`]), ...(c.blank ? [['-', `Not filled (${c.blank})`]] : [])];
   const category = k => `<div class="f"><label for="c_${k}">${cat[k].label}</label><select id="c_${k}" data-c="${k}">${options(values(cat[k]), F.pick[k])}</select></div>`;
   const subs = [...types.map(t => [t.code, t.name]), ...types.map(t => ['no:' + t.code, 'Without ' + t.name])];
   const drawFilters = () => {
-    const more = cats.map(c => c.key).filter(k => !MAIN.includes(k));
-    const open = RANGES.some(([k]) => F[k]) || F.has || F.missing || more.some(k => F.pick[k]);
+    const more = cats.map(c => c.key), open = RANGES.some(([k]) => F[k]) || F.has || F.missing || Object.keys(F.pick).length || drawFilters.open;
     $('mf').innerHTML = `<div class="f" style="margin-bottom:14px"><label for="q">Name, member number, old number, mobile, email, company, family name or vehicle${can('members.edit') ? ', CPR' : ''}</label><input id="q" type="search" value="${esc(F.q)}" placeholder="Search" autofocus></div>
-      <div class="fil"><div class="f"><label for="f_who">Category</label><select id="f_who" data-f="who">${CHOICES.who[1].map(([v, n]) => `<option value="${v}" ${v === F.who ? 'selected' : ''}>${n}</option>`).join('')}</select></div>${simple('status')}${simple('dues')}<div class="f"><label for="f_subscription">Subscription</label><select id="f_subscription" data-f="subscription">${options(subs, F.subscription)}</select></div>${MAIN.map(category).join('')}</div>
-      <details ${open ? 'open' : ''}><summary style="cursor:pointer;padding:6px 0;font-weight:600;color:var(--brand)">More filters</summary><div class="fil" style="margin-top:10px">${more.map(category).join('')}${simple('has')}${simple('missing')}
-      ${RANGES.map(([k, n, t]) => `<div class="f"><label for="f_${k}">${n}</label><input id="f_${k}" data-f="${k}" type="${t}" ${t === 'number' ? 'min="0" max="120"' : ''} value="${esc(F[k])}"></div>`).join('')}</div></details><div id="chips" class="lbar" style="margin:12px 0 0"></div>`;
-    let timer;
-    $('q').oninput = e => { clearTimeout(timer); timer = setTimeout(() => { F.q = e.target.value; F.page = 0; load(); }, 300); };
-    $('mf').querySelectorAll('[data-f]').forEach(i => { i.onchange = () => { F[i.dataset.f] = i.value; F.page = 0; load(); }; });
-    $('mf').querySelectorAll('[data-c]').forEach(i => { i.onchange = () => { if (i.value) F.pick[i.dataset.c] = i.value; else delete F.pick[i.dataset.c]; F.page = 0; load(); }; });
+      <div class="fil"><div class="f"><label for="f_who">Category</label><select id="f_who" data-f="who">${CHOICES.who[1].map(([v, n]) => `<option value="${v}" ${v === F.who ? 'selected' : ''}>${n}</option>`).join('')}</select></div>${simple('status')}${simple('dues')}<div class="f"><label for="f_subscription">Subscription</label><select id="f_subscription" data-f="subscription">${options(subs, F.subscription)}</select></div></div>
+      <details id="fm" ${open ? 'open' : ''}><summary style="cursor:pointer;padding:6px 0;font-weight:600;color:var(--brand)">More filters</summary><div class="fil" style="margin-top:10px">${cats.length ? more.map(category).join('') : '<p class="mu">Loading the choices...</p>'}${simple('has')}${simple('missing')}
+      ${RANGES.map(([k, n, t]) => `<div class="f"><label for="f_${k}">${n}</label><input id="f_${k}" data-f="${k}" type="${t}" ${t === 'number' ? 'min="0" max="120"' : ''} value="${esc(F[k])}"></div>`).join('')}</div></details><div class="lbar" style="margin:14px 0 0"><button class="p go" id="gs">Search</button><span class="mu">Type a word or choose a filter, then press Search.</span></div><div id="chips" class="lbar" style="margin:12px 0 0"></div>`;
+    if (open && !cats.length) needCats();
+    const run = () => press($('gs'), 'xe', async () => {
+      const chosen_ = F.who !== 'member' || F.status || F.dues || F.subscription || F.has || F.missing || Object.keys(F.pick).length || RANGES.some(([k]) => F[k]);
+      if ((F.q || '').trim().length < 2 && !chosen_) throw new Error('Type at least two letters or numbers, or choose a filter, then press Search');
+      F.page = 0; ready = true; await load();
+    });
+    $('gs').onclick = run;
+    $('q').oninput = e => { F.q = e.target.value; };
+    $('q').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); run(); } };
+    $('fm').ontoggle = () => { drawFilters.open = $('fm').open; if ($('fm').open && !cats.length) needCats(); };
+    $('mf').querySelectorAll('[data-f]').forEach(i => { i.onchange = () => { F[i.dataset.f] = i.value; chips(); }; });
+    $('mf').querySelectorAll('[data-c]').forEach(i => { i.onchange = () => { if (i.value) F.pick[i.dataset.c] = i.value; else delete F.pick[i.dataset.c]; chips(); }; });
   };
+  let asked = false;
+  const needCats = async () => { if (asked) return; asked = true; cats = await api('/members/categories').catch(() => []); cat = Object.fromEntries(cats.map(c => [c.key, c])); if ($('mf')) { drawFilters(); chips(); } };
   const chips = () => {
     const out = [];
     for (const [k, [n, list]] of Object.entries(CHOICES)) if (F[k] && !(k === 'who' && F.who === 'member')) out.push([k, `${n}: ${list.find(x => x[0] === F[k])[1]}`]);
     if (F.subscription) out.push(['subscription', subs.find(x => x[0] === F.subscription)?.[1] || F.subscription]);
-    for (const [k, v] of Object.entries(F.pick)) out.push(['pick.' + k, `${cat[k].label}: ${v === '-' ? 'not filled' : v}`]);
+    for (const [k, v] of Object.entries(F.pick)) out.push(['pick.' + k, `${cat[k]?.label || k}: ${v === '-' ? 'not filled' : v}`]);
     for (const [k, n, t] of RANGES) if (F[k]) out.push([k, `${n} ${t === 'date' ? date(F[k]) : F[k]}`]);
     $('chips').innerHTML = out.map(([k, n]) => `<button class="chip" data-k="${k}" aria-label="Remove filter ${esc(n)}">${esc(n)} ×</button>`).join('') + (out.length || F.q ? '<button class="x" id="cl">Clear all filters</button>' : '');
-    $('chips').querySelectorAll('[data-k]').forEach(b => { b.onclick = () => { const k = b.dataset.k; if (k.startsWith('pick.')) delete F.pick[k.slice(5)]; else if (k === 'who') F.who = 'member'; else delete F[k]; F.page = 0; drawFilters(); load(); }; });
-    if ($('cl')) $('cl').onclick = () => { F = {who: 'member', q: '', sort: F.sort, page: 0, pick: {}}; drawFilters(); load(); };
+    $('chips').querySelectorAll('[data-k]').forEach(b => { b.onclick = () => { const k = b.dataset.k; if (k.startsWith('pick.')) delete F.pick[k.slice(5)]; else if (k === 'who') F.who = 'member'; else delete F[k]; F.page = 0; drawFilters(); chips(); if (ready) load(); }; });
+    if ($('cl')) $('cl').onclick = () => { F = {who: 'member', q: '', sort: F.sort, page: 0, pick: {}}; drawFilters(); chips(); };
   };
   let turn = 0;
   const load = async () => {
     const mine = ++turn;
-    chips();
     const body = Object.fromEntries(Object.entries(F).filter(([, v]) => v !== '' && v != null));
     let r;
+    $('ml').innerHTML = '<p class="mu">Searching...</p>';
     try { r = await api('/members/find', {method: 'POST', body}); } catch (e) { if (mine === turn && $('xe')) showError($('xe'), e); return; }
     if (mine !== turn || !$('ml')) return;
     $('xe').innerHTML = '';
@@ -84,8 +94,8 @@ export async function membersView() {
     $('ml').querySelectorAll('[data-m]').forEach(b => { b.onchange = () => { mark([b.dataset.m], b.checked); $('ml').querySelector(`[data-m="${CSS.escape(b.dataset.m)}"]`)?.focus(); }; });
     $('ex').onclick = () => exportWindow(n ? [...chosen] : r.keys).catch(e => showError($('xe'), e));
   };
-  drawFilters();
-  await load();
+  drawFilters(); chips();
+  if (ready) await load();
 }
 
 async function exportWindow(numbers) {

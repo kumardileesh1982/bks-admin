@@ -43,28 +43,60 @@ export async function addMemberView() {
 }
 
 /* ---------- spouse or child: associate member ---------- */
+const yesNo = (id, now) => `<select id="${id}">${options([['1', 'Yes'], ['0', 'No']], now == null ? null : now ? '1' : '0', 'Choose')}</select>`;
+const FIELDS = ['name', 'date_of_birth', 'cpr', 'mobile', 'whatsapp', 'email', 'blood_group', 'education', 'profession', 'designation', 'company_name', 'school'];
+/* The questions. Company only for a spouse who works, CPR only for someone in Bahrain, school only for a child. */
+function personFields(relation, p, L) {
+  const child = relation === 'child', known = !p.school || L.school.includes(p.school), mine = (p.interests || '').split(',').map(x => x.trim()).filter(Boolean);
+  return `<div class="fil">${field('name', 'Full name', text('name', p.name), true)}${field('date_of_birth', 'Date of birth', dateBox('date_of_birth', p.date_of_birth, `max="${today()}"`), child)}${field('in_bahrain', 'In Bahrain?', yesNo('in_bahrain', p.in_bahrain), true)}<div id="w_cpr">${field('cpr', 'CPR number', text('cpr', p.cpr), true)}</div>
+      ${child ? `${field('school_', 'School', `<select id="school_">${options([...L.school, ['*', 'Other']], known ? p.school : '*', 'Choose')}</select>`, true)}<div id="w_school">${field('school', 'Name of the school', text('school', p.school), true)}</div>` : `${field('working', 'Working?', yesNo('working', p.working), true)}`}
+      ${field('mobile', 'Mobile', text('mobile', p.mobile, 'tel'))}${field('whatsapp', 'WhatsApp', text('whatsapp', p.whatsapp, 'tel'))}${field('email', 'Email', text('email', p.email, 'email'))}${field('blood_group', 'Blood group', pickOne('blood_group', BLOOD, p.blood_group))}${field('education', 'Highest education', pickOne('education', L.education, p.education))}</div>
+    ${child ? '' : `<div class="fil" id="w_work">${field('company_name', 'Company', orType('company_name', L.company, p.company_name), true)}${field('profession', 'Profession', orType('profession', L.profession, p.profession))}${field('designation', 'Designation', orType('designation', L.designation, p.designation))}</div>`}
+    <div class="f"><span class="l">Areas of interest${child ? '' : ' <span class="need">*</span>'}</span><div class="lbar" style="margin:0">${[...new Set([...L.interests, ...mine])].map(v => `<label><input type="checkbox" class="int" value="${esc(v)}" ${mine.includes(v) ? 'checked' : ''}>${esc(v)}</label>`).join('')}<input id="int_" aria-label="Other interest" placeholder="Other interest" style="width:auto;flex:1;min-width:160px"></div></div>`;
+}
+function wirePerson(relation) {
+  const sync = () => {
+    $('w_cpr').hidden = val('in_bahrain') !== '1';
+    if ($('w_work')) $('w_work').hidden = val('working') !== '1';
+    if ($('w_school')) $('w_school').hidden = val('school_') !== '*';
+  };
+  ['in_bahrain', 'working', 'school_'].forEach(i => { if ($(i)) $(i).onchange = sync; });
+  sync();
+  return () => {
+    const yes = id => ({1: true, 0: false}[val(id)] ?? null), v = Object.fromEntries(FIELDS.map(k => [k, $(k) ? val(k) || null : null]));
+    if (relation === 'child') v.school = val('school_') === '*' ? v.school : val('school_') || null;
+    return {...v, in_bahrain: yes('in_bahrain'), ...(relation === 'spouse' ? {working: yes('working')} : {}), interests: [...document.querySelectorAll('.int:checked')].map(i => i.value).concat(val('int_') || []).join(', ') || null};
+  };
+}
+export async function newPersonView(number, relation) {
+  relation = relation === 'child' ? 'child' : 'spouse';
+  const [L, m] = await Promise.all([lists(), api('/members/' + encodeURIComponent(number))]), back = '#/member/' + encodeURIComponent(number);
+  shell(`<div class="lib"><p style="margin:0 0 8px"><a href="${back}">Back</a></p><h1>Add ${relation === 'spouse' ? 'spouse' : 'child'}</h1><p class="mu">Family of ${esc(m.name)}, member ${esc(number)}. ${relation === 'child' ? 'A child can be added up to the age limit set in Settings, now 25 unless the admin changed it.' : ''}</p><form id="pf_" novalidate><section class="card">${personFields(relation, {}, L)}<div id="de"></div><button class="p go" id="ds" style="margin-top:14px">Add ${relation}</button></section></form></div>`);
+  const read = wirePerson(relation);
+  $('pf_').onsubmit = e => { e.preventDefault(); press($('ds'), 'de', async () => { const v = read(); if (!v.name) throw new Error('Write the full name'); const x = await post(`/members/${encodeURIComponent(number)}/family`, {relation, ...v}); go('#/person/' + x.id); }); };
+}
+
 export async function personView(id) {
   const [p, L] = await Promise.all([api('/family/' + id), lists()]);
   const edit = can('members.edit'), member = '#/member/' + encodeURIComponent(p.member_number);
   shell(`<div class="lib"><section class="card"><div class="lbar" style="margin:0;align-items:flex-start">${p.photo ? `<img class="ph" src="${p.photo}" alt="Photo of ${esc(p.name)}">` : `<div class="ph" aria-hidden="true">${esc(p.name[0])}</div>`}<div style="flex:1;min-width:220px"><h1>${esc(p.name)}</h1>
       <p style="margin:6px 0"><span class="tag ok">Associate member</span> ${p.relation === 'spouse' ? 'Spouse' : 'Child'} of <a href="${member}"><b>${esc(p.member_name)}</b></a> (${esc(p.member_number)})</p>
-      <p class="mu" style="margin:0">${p.date_of_birth ? 'Born ' + date(p.date_of_birth) : ''}${p.company_name ? ' · ' + esc(p.company_name) : ''}</p>${p.card_ok ? '' : `<div class="msg wa" style="margin:10px 0 0">Entry card stopped: ${esc(p.card_note)}</div>`}
+      <p class="mu" style="margin:0">${p.date_of_birth ? 'Born ' + date(p.date_of_birth) : ''}${p.company_name || p.school ? ' · ' + esc(p.company_name || p.school) : ''}</p>${p.card_ok ? '' : `<div class="msg wa" style="margin:10px 0 0">Entry card stopped: ${esc(p.card_note)}</div>`}
       ${p.status === 'active' ? '' : `<div class="msg er" style="margin:10px 0 0">The main member is ${p.status === 'left' ? 'no longer a member' : 'on hold'}. No service can be used.</div>`}</div>
       ${can('payments.receive') && Number(p.total_due) ? `<a class="btn p" href="#/pay/${encodeURIComponent(p.member_number)}">Receive payment</a>` : ''}</div>${edit ? '<label class="f mu" style="display:block;margin-top:14px">Change photo <input type="file" id="pf" accept="image/*"></label>' : ''}<div id="pe"></div></section>
     <section class="card"><h2>Subscriptions</h2><p class="mu">Associate members can take any subscription except Membership. The main member pays.</p>
       ${table(['Subscription', 'Paid up to', 'Due now', ''], p.subscriptions.map(x => [`<b>${esc(x.name)}</b>`, date(x.paid_up_to), Number(x.due_now) ? `<span class="tag wa">${BD(x.due_now)}</span>` : '<span class="tag ok">Nothing due</span>',
         x.ended_on ? `<span class="mu">Stopped ${D(x.ended_on)}</span>` : edit ? `<button data-stop="${esc(x.code)}">Stop</button>` : '']), 'No subscriptions yet.')}
       ${edit && p.can_take.length ? `<div class="fil" style="margin:16px 0 0">${field('as', 'Add subscription', `<select id="as">${options(p.can_take.map(t => [t.code, t.name]))}</select>`)}${field('ad', 'Starts on', dateBox('ad', today()))}<button class="p" id="ab">Add</button></div>` : ''}<div id="se"></div></section>
-    <section class="card"><h2>Details</h2><fieldset id="pd" ${edit ? '' : 'disabled'}><div class="fil">${field('name', 'Name', text('name', p.name), true)}${field('date_of_birth', 'Date of birth', dateBox('date_of_birth', p.date_of_birth), p.relation === 'child')}${field('cpr', 'CPR number', text('cpr', p.cpr))}
-      ${field('mobile', 'Mobile', text('mobile', p.mobile, 'tel'))}${field('whatsapp', 'WhatsApp', text('whatsapp', p.whatsapp, 'tel'))}${field('email', 'Email', text('email', p.email, 'email'))}${field('blood_group', 'Blood group', pickOne('blood_group', BLOOD, p.blood_group))}
-      ${field('education', 'Highest education', pickOne('education', L.education, p.education))}${field('profession', 'Profession', orType('profession', L.profession, p.profession))}${field('designation', 'Designation', orType('designation', L.designation, p.designation))}${field('company_name', 'Company or school', orType('company_name', L.company, p.company_name))}</div></fieldset>
+    <section class="card"><h2>Details</h2><fieldset id="pd" ${edit ? '' : 'disabled'}>${personFields(p.relation, p, L)}</fieldset>
       <div id="de"></div>${edit ? '<div class="lbar" style="margin:0"><button class="p" id="ds">Save details</button><button class="sp x" id="rm">Remove from family</button></div>' : ''}</section></div>`);
+  const read = wirePerson(p.relation);
   if (!edit) return;
   $('pf').onchange = async () => { try { await put(`/members/${encodeURIComponent(p.member_number)}/photos/f${p.id}`, {image: await jpeg($('pf').files[0], 600)}); route(); } catch (e) { showError($('pe'), e); } };
   if ($('ab')) $('ab').onclick = () => press($('ab'), 'se', async () => { await post(`/members/${encodeURIComponent(p.member_number)}/subscriptions`, {subscription: val('as'), start: val('ad'), family_id: p.id}); route(); });
   document.querySelectorAll('[data-stop]').forEach(b => sure(b, 'Press again to stop', () => press(b, 'se', async () => { await post(`/members/${encodeURIComponent(p.member_number)}/subscriptions/stop`, {code: b.dataset.stop, last_day: today()}); route(); })));
   $('ds').onclick = () => press($('ds'), 'de', async () => {
-    const body = Object.fromEntries(['name', 'date_of_birth', 'cpr', 'mobile', 'whatsapp', 'email', 'blood_group', 'education', 'profession', 'designation', 'company_name'].map(k => [k, val(k) || null]));
+    const body = read();
     await put('/family/' + p.id, body);
     $('de').innerHTML = '<div class="msg ok">Saved.</div>';
   });
@@ -76,17 +108,32 @@ export async function listsView() {
   const [r, desks] = await Promise.all([api('/settings/lists'), api('/desks')]);
   shell(`<div class="lib"><h1>Lists and forms</h1><p class="mu">These choices appear in the forms. Write one on each line.</p>
     <section class="card"><h2>Required when adding a member</h2><p class="mu">Always required: ${r.required.always.map(esc).join(', ')}.</p><div class="cols" id="rq">${r.required.choice.map(c => `<label><input type="checkbox" value="${c.key}" ${c.on ? 'checked' : ''}>${esc(c.label)}</label>`).join('')}</div><button class="p" id="rs">Save</button><div id="re"></div></section>
-    <section class="card"><h2>Desks and their services</h2>${desks.map(d => `<div class="fil" data-desk="${d.id}"><div class="f"><label>Desk name<input class="dn" value="${esc(d.name)}"></label></div><div class="f"><label>Services, one on each line<textarea class="dv" rows="3">${esc(d.services.join('\n'))}</textarea></label></div><div class="lbar" style="margin:0"><button class="ds">Save</button><button class="x dr">Remove</button></div></div>`).join('')}
-      <div class="fil"><div class="f"><label for="nn">New desk</label><input id="nn"></div><div class="f"><label for="nv">Services, one on each line</label><textarea id="nv" rows="3"></textarea></div><button class="p" id="na">Add desk</button></div><div id="dx"></div></section>
+    <section class="card"><h2>Desks and their payment windows</h2><p class="mu">The name and the amount are always asked. Choose what else each desk asks. Desk payments are only to keep track. They are not sent to the accounts or Tally.</p>${desks.map(d => deskCard(d)).join('')}
+      <div class="fil"><div class="f"><label for="nn">New desk</label><input id="nn"></div><div class="f"><label for="nv">Items, one on each line</label><textarea id="nv" rows="3"></textarea></div><button class="p" id="na">Add desk</button></div><div id="dx"></div></section>
     <div class="stats">${r.lists.map(l => `<section class="card" data-list="${l.kind}" style="margin:0"><h2>${esc(l.label)}</h2><textarea rows="7" aria-label="${esc(l.label)}">${esc(l.values.join('\n'))}</textarea><button style="margin-top:10px">Save</button><div class="er_"></div></section>`).join('')}</div></div>`);
   const rows = t => t.value.split('\n').map(v => v.trim()).filter(Boolean);
   const saved = el => { el.innerHTML = '<div class="msg ok" style="margin:10px 0 0">Saved.</div>'; };
   $('rs').onclick = () => press($('rs'), 're', async () => { await put('/settings/lists/required', {values: [...document.querySelectorAll('#rq input:checked')].map(i => i.value)}); saved($('re')); });
   document.querySelectorAll('[data-list]').forEach(box => { const b = box.querySelector('button'), out = box.querySelector('.er_'); b.onclick = () => press(b, out, async () => { const x = await put('/settings/lists/' + box.dataset.list, {values: rows(box.querySelector('textarea'))}); box.querySelector('textarea').value = x.values.join('\n'); saved(out); }); });
   document.querySelectorAll('[data-desk]').forEach(box => {
-    const send = (b, active) => press(b, 'dx', async () => { await put('/desks/' + box.dataset.desk, {name: box.querySelector('.dn').value, services: rows(box.querySelector('.dv')), active}); active ? saved($('dx')) : listsView(); });
-    box.querySelector('.ds').onclick = e => send(e.target, true);
-    sure(box.querySelector('.dr'), 'Press again to remove', () => send(box.querySelector('.dr'), false));
+    const on = c => box.querySelector('.' + c).checked, out = box.querySelector('.dy_');
+    const body = active => ({name: box.querySelector('.dn').value, services: [...box.querySelectorAll('.di')].map(i => i.value.trim()).filter(Boolean), active, config: {mobile: on('dmb'), several: on('dz'), month: on('dt'), member: on('dm'), discount: on('dm') && on('dc'), percent: box.querySelector('.dp').value || '0', max_qty: Number(box.querySelector('.dk').value) || 0, per: box.querySelector('.de_').value, custom: on('dcu'),
+      items: Object.fromEntries([...box.querySelectorAll('.dr_')].map(x => [x.querySelector('.di').value.trim(), {price: x.querySelector('.dpr').value || null, quantity: x.querySelector('.diq').checked, discount: x.querySelector('.did').checked}]).filter(x => x[0]))}});
+    const sync = () => { box.querySelector('.dca').hidden = !on('dm'); box.querySelector('.dcb').hidden = !on('dm') || !on('dc'); box.querySelectorAll('.didl').forEach(x => { x.hidden = !on('dm') || !on('dc'); }); };
+    box.onchange = sync; sync();
+    box.querySelector('.dad').onclick = () => { box.querySelector('.dis').insertAdjacentHTML('beforeend', deskItem('', {discount: true})); sync(); };
+    box.querySelector('.ds').onclick = e => press(e.target, out, async () => { await put('/desks/' + box.dataset.desk, body(true)); saved(out); });
+    sure(box.querySelector('.dr'), 'Press again to remove', () => press(box.querySelector('.dr'), out, async () => { await put('/desks/' + box.dataset.desk, {...body(false), config: null}); listsView(); }));
   });
   $('na').onclick = () => press($('na'), 'dx', async () => { await post('/desks', {name: val('nn'), services: rows($('nv'))}); listsView(); });
+}
+
+const deskItem = (name, x) => `<div class="deskline dr_"><input class="di" aria-label="Item" placeholder="Item" value="${esc(name)}" style="flex:2;min-width:150px"><input class="dpr" aria-label="Fixed price in BD" placeholder="Fixed price, or empty" type="number" min="0" step="0.001" value="${esc(x.price)}" style="flex:1;min-width:140px"><label><input type="checkbox" class="diq" ${x.quantity ? 'checked' : ''}>Quantity</label><label class="didl"><input type="checkbox" class="did" ${x.discount !== false ? 'checked' : ''}>Discount applies</label></div>`;
+function deskCard(d) {
+  const c = d.config, tick = (k, n, on) => `<label><input type="checkbox" class="${k}" ${on ? 'checked' : ''}>${n}</label>`;
+  return `<div class="ln" data-desk="${d.id}"><div class="fil"><div class="f"><label>Desk name<input class="dn" value="${esc(d.name)}"></label></div></div>
+    <p class="mu" style="margin:0">Items the desk can select. With a fixed price the amount is worked out; without it staff type the amount. Tick Quantity for items that are counted.</p><div class="dis">${d.services.map(s => deskItem(s, c.items[s] || {discount: true})).join('')}</div><div class="lbar" style="margin:4px 0 0"><button class="x dad">Add an item</button><label><input type="checkbox" class="dcu" ${c.custom ? 'checked' : ''}>Also "Custom": the desk writes the item</label></div>
+    <h3 style="margin:14px 0 8px;font-size:15px">The payment window asks</h3><div class="lbar">${tick('dmb', 'Mobile', c.mobile)}${tick('dm', 'Member, yes or no', c.member)}${tick('dz', 'Several items on one receipt', c.several)}${tick('dt', 'Month of payment', c.month)}</div>
+    <div class="dca lbar">${tick('dc', 'Members get a discount', c.discount)}</div><div class="dcb fil"><div class="f"><label>Discount in percent<input class="dp" type="number" min="0" max="100" step="0.01" value="${Number(c.percent) || ''}"></label></div><div class="f"><label>Highest quantity with discount (0: no limit)<input class="dk" type="number" min="0" value="${c.max_qty}"></label></div><div class="f"><label>This limit is for<select class="de_">${options([['receipt', 'Each receipt'], ['day', 'Each day'], ['month', 'Each month'], ['year', 'Each year']], c.per)}</select></label></div></div>
+    <div class="dy_"></div><div class="lbar" style="margin:0"><button class="p ds">Save ${esc(d.name)}</button><button class="x dr">Remove desk</button></div></div>`;
 }

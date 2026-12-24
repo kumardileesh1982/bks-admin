@@ -9,3 +9,5 @@ table{width:100%;border-collapse:collapse;margin:8px 0}th,td{padding:4px;text-al
 .plain{font-size:17px;margin:18px 0}.plain th{width:150px;border:0;font-weight:400}.plain td,.plain th{padding:8px 4px}
 .sign{display:flex;justify-content:space-between;gap:24px;margin-top:64px}.sign span{flex:1;border-top:1px solid;padding-top:6px;text-align:center}
 #tools button,#tools a{font:inherit;padding:8px 14px}
+/* No page margin, so the browser prints no website address on a plain receipt. */
+@page plain{size:A5 landscape;margin:0}.plainpage{page:plain;color:#111}.plainpage #r{padding-top:12px}.plainpage h2{font-size:20px;margin:0 0 18px}@media print{.plainpage{padding:12mm}}

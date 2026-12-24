@@ -10,7 +10,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import mailer, models as m
+from .access_rules import MODES
 from .api_billing import accrue_contracts, bills_for
+from .api_events import form_link, form_of
 from .api_family import cards_link
 from .api_members import get_member, today
 from .api_offers import card_for
@@ -20,7 +22,7 @@ from .api_receipts import token as receipt_token
 from .auth import require
 from .deps import get_db
 from .security import _secret
-from .messaging import note_sent
+from .messaging import note_sent, number, write
 from .services import apply_expired_holds, audit, balance, outstanding, paid_up_to, unpaid_periods
 
 router = APIRouter()
@@ -31,8 +33,8 @@ def _hash(text: str) -> str:
     return hmac.new(_secret().encode(), f"member:{text}".encode(), hashlib.sha256).hexdigest()
 
 
-def send_mail(to: str, code: str):
-    mailer.send(to, "BKS member login code", f"Your BKS login code is {code}. It works for 10 minutes. Do not share it.")
+def send_mail(to: str, subject: str, text: str):
+    mailer.send(to, subject, text)
 
 
 def _by_email(s: Session, email: str) -> m.Member | None:
@@ -60,10 +62,12 @@ def request_code(body: Email, tasks: BackgroundTasks, s: Session = Depends(get_d
     if apply_expired_holds(s, today()):
         s.commit()
     member = _by_email(s, body.email)
+    if not number(s, "msg_code_on") or not number(s, "msg_email_on"):
+        return {"message": "Please ask the BKS office for a login code."}
     if member:
         row = s.get(m.MemberLogin, member.id)
         if row is None or time.time() - row.sent_at >= 60:
-            tasks.add_task(send_mail, member.email, _new_code(s, member))
+            tasks.add_task(send_mail, member.email, *write(s, "code", {"code": _new_code(s, member), "name": member.name}))
             note_sent(s, "code", member.email, "member-app", member.id, today())
             s.commit()
     return {"message": "If this email is registered, a code has been sent."}  # same answer either way
@@ -125,9 +129,9 @@ def me(member: m.Member = Depends(signed_in), s: Session = Depends(get_db)):
     bills = [{"number": b["number"], "text": b["text"], "due_date": b["due_date"], "balance": b["balance"], "url": b["link"]}
              for b in bills_for(s, m.Bill.member_id == member.id, m.Bill.cancelled.is_(False)) if float(b["balance"]) > 0]
     pictures = set(s.scalars(select(m.Picture.owner_id).where(m.Picture.kind == "event")))
-    events = [{"id": e.id, "name": e.name, "day": e.day, "venue": e.venue, "starts": e.starts, "ends": e.ends, "note": e.note,
+    events = [{"id": e.id, "name": e.name, "day": e.day, "end_day": e.end_day, "entry": MODES.get(e.entry, "Open to everyone"), "register": form_link(e) if e.needs_pass and form_of(e).open else None, "venue": e.venue, "starts": e.starts, "ends": e.ends, "note": e.note,
                "brochure": f"/public/pictures/event/{e.id}" if e.id in pictures else None, "calendar": f"/public/events/{e.id}/calendar.ics"}
-              for e in s.scalars(select(m.Event).where(m.Event.public, m.Event.cancelled.is_(False), m.Event.day >= today()).order_by(m.Event.day, m.Event.starts).limit(20))]
+              for e in s.scalars(select(m.Event).where(m.Event.public, m.Event.cancelled.is_(False), m.Event.end_day >= today()).order_by(m.Event.day, m.Event.starts).limit(20))]
     people = [{"id": None, "name": member.name}] + [{"id": f.id, "name": f.name} for f in s.scalars(
         select(m.FamilyMember).where(m.FamilyMember.member_id == member.id, m.FamilyMember.active).order_by(m.FamilyMember.id))]
     books = [{"name": b.name, "due": loan.due_on, "late": loan.due_on < today()} for b, loan in s.execute(

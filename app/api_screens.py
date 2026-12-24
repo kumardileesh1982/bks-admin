@@ -154,8 +154,8 @@ def slides(key: str, s: Session = Depends(get_db)):
     add = lambda part, **x: out.append({"kind": part, "seconds": c[part]["seconds"], **x})
     if c["events"]["on"]:
         have = _pictures(s, "event")
-        for e in s.scalars(select(m.Event).where(m.Event.public, m.Event.cancelled.is_(False), m.Event.day >= day).order_by(m.Event.day, m.Event.starts).limit(12)):
-            add("events", title=e.name, day=e.day, time=e.starts if c["venue"] else None, venue=e.venue if c["venue"] else None, text=e.note,
+        for e in s.scalars(select(m.Event).where(m.Event.public, m.Event.cancelled.is_(False), m.Event.end_day >= day).order_by(m.Event.day, m.Event.starts).limit(12)):
+            add("events", title=e.name, day=e.day, end_day=e.end_day, time=e.starts if c["venue"] else None, venue=e.venue if c["venue"] else None, text=e.note,
                 picture=f"/public/pictures/event/{e.id}" if c["picture"] and e.id in have else None)
     if c["offers"]["on"]:
         have = _pictures(s, "offer")
@@ -267,6 +267,7 @@ class Collected(BaseModel):
     amount: Decimal = Field(gt=0, le=100000, decimal_places=3)
     method: str = "cash"
     service: str = Field("Padasala", min_length=2, max_length=200)
+    month: str | None = Field(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")  # the month the fee is for
 
 
 @router.post("/link/padasala/collections")
@@ -279,7 +280,8 @@ def link_collection(body: Collected, s: Session = Depends(linked)):
         if old.amount != money(body.amount):
             raise HTTPException(409, "This receipt was already reported with another amount")
         return {"receipt_no": old.receipt_no, "already": True}
-    p = m.Payment(kind="desk", desk_id=d.id, payer_name=body.name, about=body.service, amount=body.amount, method=body.method, paid_on=today(), reference=ref,
+    p = m.Payment(kind="desk", desk_id=d.id, payer_name=body.name, about=body.service + (f" ({date.fromisoformat(body.month + '-01'):%B %Y})" if body.month else ""),
+                  details={"lines": [{"name": body.service, "quantity": 1, "full": f"{body.amount:.3f}", "discount": "0.000", "amount": f"{body.amount:.3f}"}], "month": body.month}, amount=body.amount, method=body.method, paid_on=today(), reference=ref,
                   receipt_no=next_number(s, m.Payment.receipt_no, "DSK", today()), created_by="padasala")
     s.add(p)
     s.flush()

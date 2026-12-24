@@ -1,4 +1,4 @@
-"""Family (spouse and children under 18, with exceptions) and the family card page."""
+"""Family (spouse, and children up to the age limit) and the family card page."""
 import hashlib
 import hmac
 import secrets
@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import models as m
+from .access_rules import CHILD_AGE, birthday
 from .api_members import get_member, today
 from .api_photos import data_url
 from .auth import require
@@ -30,15 +31,23 @@ def new_code(prefix: str) -> str:
     return {"M": "1", "F": "2", "E": "3"}[prefix] + f"{secrets.randbelow(10 ** 17):017d}"
 
 
-def adult(dob: date, on: date) -> bool:
-    return (on.year - dob.year) - ((on.month, on.day) < (dob.month, dob.day)) >= 18
+def child_age(s: Session) -> int:
+    row = s.get(m.Setting, "child_age")
+    return int(row.value) if row else CHILD_AGE
 
 
-def card_allowed(f: m.FamilyMember) -> tuple[bool, str]:
+def too_old(dob: date, on: date, limit: int) -> bool:
+    return on >= birthday(dob, limit + 1)
+
+
+def card_allowed(s: Session, f: m.FamilyMember) -> tuple[bool, str]:
     if not f.active:
         return False, "Card cancelled"
-    if f.relation == "child" and not f.exception_reason and adult(f.date_of_birth, today()):
-        return False, "Child is 18 or over"
+    if f.relation == "child" and not f.exception_reason:
+        if f.date_of_birth is None:
+            return False, "Date of birth is missing"
+        if too_old(f.date_of_birth, today(), child_age(s)):
+            return False, f"Child is over {child_age(s)}"
     return True, "OK"
 
 
@@ -47,7 +56,7 @@ def _family(s: Session, member_id: int):
                      .order_by(m.FamilyMember.relation.desc(), m.FamilyMember.id)).all()
 
 
-PROFILE = ["cpr", "mobile", "whatsapp", "email", "blood_group", "education", "profession", "designation", "company_name"]
+PROFILE = ["cpr", "mobile", "whatsapp", "email", "blood_group", "education", "profession", "designation", "company_name", "in_bahrain", "working", "interests", "school"]
 
 
 class Profile(BaseModel):
@@ -61,46 +70,72 @@ class Profile(BaseModel):
     profession: str | None = Field(None, max_length=100)
     designation: str | None = Field(None, max_length=100)
     company_name: str | None = Field(None, max_length=200)
+    in_bahrain: bool | None = None
+    working: bool | None = None
+    interests: str | None = Field(None, max_length=500)
+    school: str | None = Field(None, max_length=200)
+
+
+def answers(relation: str, body: Profile) -> dict:
+    """The questions for a spouse and for a child. What does not apply is left empty."""
+    v = {k: (x if isinstance(x, bool) else x or None) for k, x in ((k, getattr(body, k)) for k in PROFILE)}
+    need = []
+    if v["in_bahrain"] is None:
+        need.append("In Bahrain, yes or no")
+    elif v["in_bahrain"]:
+        need += [] if v["cpr"] else ["CPR number"]
+    else:
+        v["cpr"] = None
+    if relation == "spouse":
+        v["school"] = None
+        need += [] if v["interests"] else ["Areas of interest"]
+        if v["working"] is None:
+            need.append("Working, yes or no")
+        elif v["working"]:
+            need += [] if v["company_name"] else ["Company"]
+        else:
+            v.update(company_name=None, profession=None, designation=None)
+    else:
+        v.update(working=None, company_name=None, profession=None, designation=None)
+        need += [] if v["school"] else ["School"]
+    if need:
+        raise HTTPException(422, "Please fill in: " + ", ".join(need))
+    return v
 
 
 class Person(Profile):
     relation: Literal["spouse", "child"]
     name: str = Field(min_length=2, max_length=200)
     date_of_birth: date | None = None
-    exception_reason: str | None = Field(None, max_length=300)
 
 
 @router.get("/members/{member_number}/family")
 def family(member_number: str, user: m.User = Depends(require("members.view")), s: Session = Depends(get_db)):
     return [{"id": f.id, "relation": f.relation, "name": f.name, "date_of_birth": f.date_of_birth,
-             "exception_reason": f.exception_reason, "mobile": f.mobile, "blood_group": f.blood_group, "education": f.education, "ok": card_allowed(f)[0], "note": card_allowed(f)[1]}
+             "exception_reason": f.exception_reason, "mobile": f.mobile, "blood_group": f.blood_group, "education": f.education, "ok": card_allowed(s, f)[0], "note": card_allowed(s, f)[1]}
             for f in _family(s, get_member(s, member_number).id)]
 
 
 @router.post("/members/{member_number}/family", status_code=201)
 def add(member_number: str, body: Person, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
     member = get_member(s, member_number)
-    reason = body.exception_reason or None
-    if body.relation == "spouse":
-        reason = None
-        if any(f.relation == "spouse" for f in _family(s, member.id)):
-            raise HTTPException(409, "A spouse is already added")
-    else:
-        if body.date_of_birth is None or body.date_of_birth > today():
-            raise HTTPException(422, "A child needs a correct date of birth")
-        if not adult(body.date_of_birth, today()):
-            reason = None
-        elif not reason:
-            raise HTTPException(422, "This child is 18 or over. Enter the exception reason to add.")
-        elif not allowed(user.role, "access.manage"):
-            raise HTTPException(403, "Only the Office Secretary or admin can give an age exception")
-    f = m.FamilyMember(member_id=member.id, relation=body.relation, name=body.name, date_of_birth=body.date_of_birth,
-                       exception_reason=reason, code=new_code("F"), **{k: getattr(body, k) or None for k in PROFILE})
+    if body.relation == "spouse" and any(f.relation == "spouse" for f in _family(s, member.id)):
+        raise HTTPException(409, "A spouse is already added")
+    if body.relation == "child":
+        _check_child(s, body.date_of_birth)
+    f = m.FamilyMember(member_id=member.id, relation=body.relation, name=body.name, date_of_birth=body.date_of_birth, code=new_code("F"), **answers(body.relation, body))
     s.add(f)
     s.flush()
-    audit(s, user.username, "member", member.id, "family_add", after={"name": body.name, "exception": reason})
+    audit(s, user.username, "member", member.id, "family_add", after={"name": body.name})
     s.commit()
     return {"id": f.id}
+
+
+def _check_child(s: Session, dob: date | None):
+    if dob is None or dob > today():
+        raise HTTPException(422, "A child needs a correct date of birth")
+    if too_old(dob, today(), child_age(s)):
+        raise HTTPException(422, f"A child can be added up to {child_age(s)} years of age")
 
 
 def _one(s: Session, family_id: int) -> m.FamilyMember:
@@ -121,7 +156,7 @@ def profile(family_id: int, user: m.User = Depends(require("members.view")), s: 
     types = [{"code": t.code, "name": t.name} for t in s.scalars(select(m.SubscriptionType).order_by(m.SubscriptionType.id))
              if t.code != "membership" and t.for_family and t.code not in taken]
     s.commit()  # periods that have started are saved
-    ok, note = card_allowed(f)
+    ok, note = card_allowed(s, f)
     out = {k: getattr(f, k) for k in ("id", "relation", "name", "date_of_birth", "exception_reason", *PROFILE)}
     if out["cpr"] and not allowed(user.role, "members.edit"):
         out["cpr"] = "•••" + out["cpr"][-3:]
@@ -137,13 +172,10 @@ class ProfileEdit(Profile):
 @router.put("/family/{family_id}")
 def edit(family_id: int, body: ProfileEdit, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
     f = _one(s, family_id)
-    if f.relation == "child" and (body.date_of_birth is None or body.date_of_birth > today()):
-        raise HTTPException(422, "A child needs a correct date of birth")
-    if f.relation == "child" and adult(body.date_of_birth, today()) and not f.exception_reason:
-        raise HTTPException(422, "This child is 18 or over. Remove the child, and add again with the exception reason.")
+    if f.relation == "child" and not f.exception_reason and body.date_of_birth != f.date_of_birth:
+        _check_child(s, body.date_of_birth)
     before, after = {}, {}
-    for k, v in body.model_dump().items():
-        v = v or None
+    for k, v in {"name": body.name, "date_of_birth": body.date_of_birth, **answers(f.relation, body)}.items():
         if getattr(f, k) != v:
             before[k], after[k] = (str(x) if x is not None else None for x in (getattr(f, k), v))
             setattr(f, k, v)
@@ -197,4 +229,4 @@ def cards(c: str, t: str, s: Session = Depends(get_db)):
                 "qr": segno.make(code).svg_data_uri(scale=8)}
 
     return [one(member.name, "Member", row.code)] + [
-        one(f.name, f.relation.title(), f.code) for f in _family(s, member.id) if card_allowed(f)[0]]
+        one(f.name, f.relation.title(), f.code) for f in _family(s, member.id) if card_allowed(s, f)[0]]

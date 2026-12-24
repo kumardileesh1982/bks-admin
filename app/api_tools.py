@@ -90,7 +90,7 @@ def update_members(file: UploadFile = File(...), apply: bool = False,
             elif v != _value(member, k):
                 new[k] = v
         if "paid_till" in new:
-            used = (s.scalar(select(m.Payment.id).where(m.Payment.member_id == member.id).limit(1))
+            used = (s.scalar(select(m.Payment.id).where(m.Payment.member_id == member.id, m.Payment.kind == "subscription").limit(1))
                     or s.scalar(select(m.Waiver.id).where(m.Waiver.member_id == member.id).limit(1)))
             if used:
                 new.pop("paid_till")
@@ -143,7 +143,7 @@ def clear(body: Confirm, user: m.User = Depends(require("users.manage")), s: Ses
     s.execute(update(m.Payment).values(reverses_id=None))
     for table in (m.Message, m.Problem, m.OfferUse, m.PrivilegeCode, m.BillAllocation, m.Bill, m.Contract, m.Allocation, m.Payment, m.Settlement, m.Voucher, m.WaiverApproval, m.Waiver, m.PeriodLine, m.Period,
                   m.MemberSubscription, m.MemberStatusEvent,
-                  m.AccessOverride, m.FamilyOverride, m.MemberCard, m.Loan, m.LibraryReceipt, m.LibraryGuest, m.FamilyMember, m.MemberLogin, m.Photo):
+                  m.AccessOverride, m.FamilyOverride, m.MemberCard, m.Loan, m.LibraryReceipt, m.LibraryGuest, m.FamilyMember, m.MemberLogin, m.Photo, m.OldPayment):
         s.execute(delete(table))
     s.execute(delete(m.AccessLog).where(m.AccessLog.member_id.is_not(None)))
     s.execute(update(m.Book).values(issued=False))  # the loans are gone, so every book is back

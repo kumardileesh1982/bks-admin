@@ -86,7 +86,7 @@ def _check_vehicles(s: Session, text: str):
 @router.get("/members/{member_number}/details")
 def details(member_number: str, user: m.User = Depends(require("members.view")), s: Session = Depends(get_db)):
     member = get_member(s, member_number)
-    out = {k: getattr(member, k) for k in COLUMNS}
+    out = {k: getattr(member, k) for k in ["member_number", *COLUMNS]}
     out.update({k: (member.extra or {}).get(k) for k in EXTRA})
     if not allowed(user.role, "members.edit") and out["cpr"]:
         out["cpr"] = "•••" + out["cpr"][-3:]
@@ -97,6 +97,12 @@ def details(member_number: str, user: m.User = Depends(require("members.view")),
 def save(member_number: str, body: Details, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
     member = get_member(s, member_number)
     values = {k: (None if v == "" else v) for k, v in body.model_dump(exclude_unset=True).items() if k != "member_number"}
+    number = (body.member_number or "").strip()
+    if number and number != member.member_number:
+        if not allowed(user.role, "members.number"):
+            raise HTTPException(403, "Only the admin and the Office Secretary can change the member number")
+        if len(number) > 20 or s.scalar(select(m.Member.id).where(m.Member.member_number == number)):
+            raise HTTPException(409, "This member number is already used or is too long")
     if "name" in values and not values["name"]:
         raise HTTPException(422, "Name cannot be empty")
     _check_lengths(values)
@@ -105,6 +111,8 @@ def save(member_number: str, body: Details, user: m.User = Depends(require("memb
     if values.get("vehicles") and values["vehicles"] != (member.extra or {}).get("vehicles"):
         _check_vehicles(s, values["vehicles"])
     before, after, extra = {}, {}, dict(member.extra or {})
+    if number and number != member.member_number:
+        before["member_number"], after["member_number"], member.member_number = member.member_number, number, number
     for k, v in values.items():
         old = extra.get(k) if k in EXTRA else getattr(member, k)
         if old == v:
@@ -118,7 +126,7 @@ def save(member_number: str, body: Details, user: m.User = Depends(require("memb
     if after:
         audit(s, user.username, "member", member.id, "edit", before=before, after=after)
     s.commit()
-    return {"changed": sorted(after)}
+    return {"changed": sorted(after), "member_number": member.member_number}
 
 
 class NewMember(Details):

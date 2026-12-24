@@ -11,11 +11,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import models as m
+from .api_ledgers import remember
 from .api_members import get_member, today
 from .auth import require
 from .deps import get_db
 from .importer import _txt
-from .services import BillingError, add_subscription, audit
+from .services import BillingError, add_subscription, audit, correct_paid_up_to, paid_up_to
 
 router = APIRouter()
 
@@ -126,7 +127,7 @@ def printed(body: Printed, user: m.User = Depends(require("library.use")), s: Se
 @router.get("/settings/subscriptions")
 def subscriptions(user: m.User = Depends(require("members.view")), s: Session = Depends(get_db)):
     return [{"code": t.code, "name": t.name, "requires_membership": t.requires_membership, "for_family": t.for_family and t.code != "membership",
-             "charges": [{"name": c.name, "rates": [{"rate": f"{r.monthly_rate:.3f}", "from": r.valid_from} for r in c.rates]}
+             "charges": [{"id": c.id, "name": c.name, "ledger": c.tally_ledger, "rates": [{"id": r.id, "rate": f"{r.monthly_rate:.3f}", "from": r.valid_from} for r in c.rates]}
                          for c in t.charges]}
             for t in s.scalars(select(m.SubscriptionType).order_by(m.SubscriptionType.id))]
 
@@ -161,6 +162,112 @@ def set_rate(body: Rate, user: m.User = Depends(require("users.manage")), s: Ses
           after={"charge": charge.name, "rate": str(body.monthly_rate), "from": str(body.valid_from)})
     s.commit()
     return {"code": t.code}
+
+
+class ForFamily(BaseModel):
+    code: str
+    on: bool
+
+
+@router.put("/settings/subscriptions/family")
+def for_family(body: ForFamily, user: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
+    """Whether spouses and children may take this subscription. Membership is always for the main member only."""
+    t = s.scalar(select(m.SubscriptionType).where(m.SubscriptionType.code == body.code))
+    if t is None or t.code == "membership":
+        raise HTTPException(422, "Membership is only for the main member")
+    t.for_family = body.on
+    audit(s, user.username, "subscription_type", t.id, "for_family", after={"on": body.on})
+    s.commit()
+    return {"ok": True}
+
+
+class ChargeEdit(BaseModel):
+    id: int
+    name: str = Field(min_length=2, max_length=100)
+    ledger: str | None = Field(None, max_length=200)
+
+
+class TypeEdit(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    requires_membership: bool = True
+    charges: list[ChargeEdit] = []
+
+
+@router.put("/settings/subscriptions/{code}")
+def edit_type(code: str, body: TypeEdit, user: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
+    """New names. Receipts already made keep the name they were printed with."""
+    t = s.scalar(select(m.SubscriptionType).where(m.SubscriptionType.code == code))
+    if t is None:
+        raise HTTPException(404, "No such subscription")
+    if s.scalar(select(m.SubscriptionType.id).where(func.lower(m.SubscriptionType.name) == body.name.strip().lower(), m.SubscriptionType.id != t.id)):
+        raise HTTPException(409, "Another subscription has this name")
+    before = {"name": t.name, "charges": [c.name for c in t.charges]}
+    t.name, t.requires_membership = body.name.strip(), body.requires_membership and t.code != "membership"
+    mine = {c.id: c for c in t.charges}
+    for x in body.charges:
+        c = mine.get(x.id)
+        if c is None:
+            raise HTTPException(422, "Unknown charge")
+        if c.name != x.name.strip() and c.tally_ledger and s.get(m.TallyLedger, f"charge:{c.name}") is None:
+            s.add(m.TallyLedger(key=f"charge:{c.name}", ledger=c.tally_ledger))  # old months still find their ledger
+        c.name, c.tally_ledger = x.name.strip(), (x.ledger or "").strip() or None
+        s.merge(m.TallyLedger(key=f"charge:{c.name}", ledger=c.tally_ledger or ""))
+        remember(s, c.tally_ledger or "", "income")
+    if len({c.name.lower() for c in t.charges}) != len(t.charges):
+        raise HTTPException(409, "Two charges have the same name")
+    audit(s, user.username, "subscription_type", t.id, "edit", before=before, after={"name": t.name, "charges": [c.name for c in t.charges]})
+    s.commit()
+    return {"ok": True}
+
+
+@router.post("/settings/rates/{rate_id}/remove")
+def remove_rate(rate_id: int, user: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
+    """A rate typed by mistake. Months already made keep the rate they have."""
+    r = s.get(m.ChargeRate, rate_id)
+    if r is None:
+        raise HTTPException(404, "No such rate")
+    if s.scalar(select(func.count()).select_from(m.ChargeRate).where(m.ChargeRate.charge_id == r.charge_id)) == 1:
+        raise HTTPException(409, "A charge needs at least one rate")
+    audit(s, user.username, "subscription_type", r.charge_id, "rate_removed", before={"rate": str(r.monthly_rate), "from": str(r.valid_from)})
+    s.delete(r)
+    s.commit()
+    return {"ok": True}
+
+
+class SubEdit(BaseModel):
+    code: str  # the key shown on the member page
+    paid_up_to: date | None = None
+    ended_on: date | None = None
+    running: bool = True  # False: it stops on ended_on
+    reason: str = Field(min_length=3, max_length=300)
+
+
+@router.put("/members/{member_number}/subscriptions")
+def edit_subscription(member_number: str, body: SubEdit, user: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
+    """The admin corrects a member's subscription: the paid-up-to date, or whether it runs."""
+    member = get_member(s, member_number)
+    sub = next((x for x in member.subscriptions if x.key == body.code), None)
+    if sub is None:
+        raise HTTPException(404, "No such subscription")
+    if s.scalar(select(m.Waiver.id).where(m.Waiver.member_id == member.id, m.Waiver.status == "pending")):
+        raise HTTPException(409, "A waive off is waiting for approval. Decide it first.")
+    before = {"paid_up_to": str(paid_up_to(sub)), "ended_on": str(sub.ended_on or "")}
+    if not body.running and body.ended_on is None:
+        raise HTTPException(422, "Choose the last day")
+    if not body.running and sub.type.code == "membership":
+        raise HTTPException(409, "Membership is stopped by changing the member status")
+    sub.ended_on = None if body.running else body.ended_on
+    if body.paid_up_to and body.paid_up_to != paid_up_to(sub):
+        if abs((body.paid_up_to - today()).days) > 11000:
+            raise HTTPException(422, "Check the date")
+        try:
+            correct_paid_up_to(s, sub, body.paid_up_to)
+        except BillingError as e:
+            s.rollback()
+            raise HTTPException(409, str(e))
+    audit(s, user.username, "subscription", sub.id, "correct", before=before, after={"paid_up_to": str(body.paid_up_to or ""), "ended_on": str(sub.ended_on or ""), "reason": body.reason})
+    s.commit()
+    return {"ok": True}
 
 
 class Join(BaseModel):
@@ -209,22 +316,5 @@ def stop(member_number: str, body: Stop, user: m.User = Depends(require("members
         raise HTTPException(409, "Membership is stopped by changing the member status")
     sub.ended_on = body.last_day
     audit(s, user.username, "subscription", sub.id, "stop", after={"last_day": str(body.last_day)})
-    s.commit()
-    return {"ok": True}
-
-
-class ForFamily(BaseModel):
-    code: str
-    on: bool
-
-
-@router.put("/settings/subscriptions/family")
-def for_family(body: ForFamily, user: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
-    """Whether spouses and children may take this subscription. Membership is always for the main member only."""
-    t = s.scalar(select(m.SubscriptionType).where(m.SubscriptionType.code == body.code))
-    if t is None or t.code == "membership":
-        raise HTTPException(422, "Membership is only for the main member")
-    t.for_family = body.on
-    audit(s, user.username, "subscription_type", t.id, "for_family", after={"on": body.on})
     s.commit()
     return {"ok": True}

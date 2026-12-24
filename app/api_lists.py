@@ -17,6 +17,8 @@ KINDS = {  # kind: (label, starting values)
     "designation": ("Designations", []),
     "interests": ("Interests", ["Committee", "Sports", "Cultural events"]),
     "other_clubs": ("Other clubs", []),
+    "school": ("Schools", ["Indian School Bahrain", "New Millennium School", "Asian School Bahrain", "New Indian School", "Bhavans Bahrain Indian School", "Ibn Al Hytham Islamic School",
+                             "Al Noor International School", "College or university", "Not at school yet"]),
     "venue": ("Event venues", ["DJ Hall", "Baburajan Hall", "Faruk Almoayyed Hall"]),
     "facility": ("Event facilities", ["Sound system", "Projector", "Stage", "Extra chairs"]),
     "invoice_type": ("Invoice types", ["Signboard / advertisement", "Event sponsorship", "General sponsorship", "Member contribution", "Programme receivable", "Joining fee", "Other"]),
@@ -28,16 +30,19 @@ OPTIONAL = {"title": "Title", "date_of_birth": "Date of birth", "blood_group": "
             "address_india": "India address", "kerala_district": "Kerala district", "emergency_bahrain": "Emergency contact in Bahrain",
             "emergency_india": "Emergency contact in India", "profession": "Profession", "designation": "Designation", "company_name": "Company",
             "proposed_by": "Proposed by", "seconded_by": "Seconded by", "interests": "Interests"}
-START_REQUIRED = ["date_of_birth", "blood_group", "address_bahrain", "address_india", "emergency_bahrain", "emergency_india", "profession", "company_name",
-                  "proposed_by", "seconded_by"]
+START_REQUIRED = ["date_of_birth", "emergency_bahrain", "emergency_india", "proposed_by", "seconded_by"]
 
 
 def seed_lists(s: Session):
     """First start only. Later the lists are whatever the admin made them, even empty."""
+    if s.get(m.Setting, "schools_seeded") is None:  # a list that was added later
+        if not values(s, "school"):
+            s.add_all(m.ListItem(kind="school", value=v, sort=i) for i, v in enumerate(KINDS["school"][1]))
+        s.add(m.Setting(key="schools_seeded", value="1"))
     if s.get(m.Setting, "lists_seeded"):
         return
-    for kind, (_, values) in [*KINDS.items(), ("required", ("", START_REQUIRED))]:
-        for i, v in enumerate(values):
+    for kind, (_, start) in [*((k, v) for k, v in KINDS.items() if k != "school"), ("required", ("", START_REQUIRED))]:
+        for i, v in enumerate(start):
             s.add(m.ListItem(kind=kind, value=v, sort=i))
     if s.scalar(select(m.Desk.id).limit(1)) is None:
         for name in ("Norka Desk", "Padasala", "Sadhya"):

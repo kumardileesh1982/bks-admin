@@ -22,5 +22,5 @@ function tools(name, qr) {
     <img id="qr" alt="QR code for this page" hidden src="${qr}">`;
   document.getElementById('p').onclick = () => print();
   document.getElementById('s').onclick = () => { const i = document.getElementById('qr'); i.hidden = !i.hidden; };
-  if (q.get('print')) setTimeout(() => document.querySelector('header img').decode().catch(() => {}).then(() => print()), 50);
+  if (q.get('print')) setTimeout(() => Promise.resolve(document.querySelector('header img')?.decode()).catch(() => {}).then(() => print()), 50);
 }

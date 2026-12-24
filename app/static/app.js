@@ -1,13 +1,16 @@
 import { accessView, gateView, memberAccess } from './access.js';
 import { eventsView } from './events.js';
-import { desksView, invoicesView, receiveView, vouchersView } from './finance.js';
+import { desksView, invoicesView, receiptsView, receiveView, vouchersView } from './finance.js';
+import { importView, oldPayments } from './import.js';
+import { ledgersView } from './ledgers.js';
 import { libraryView } from './library.js';
 import { offersView } from './offers.js';
-import { addMemberView, listsView, personView } from './people.js';
+import { addMemberView, listsView, newPersonView, personView } from './people.js';
 import { forget, membersView } from './members.js';
 import { messagesView, remindBox, sendBox } from './messages.js';
 import { clearScreen, padasalaView, reviewView, screensView, screenBar, showBill, showReceipt } from './screens.js';
 import { tallyView } from './tally.js';
+import { ledgers, lists, payBox, sure } from './ui.js';
 import { auditView, boardView, duesView, staffView, waiveView, waiversView, settingsPage } from './office.js';
 
 export const root = document.getElementById('app');
@@ -52,14 +55,14 @@ export function shell(inner) {
   root.innerHTML = `<header class="bar"><b>BKS Administration</b>
     <nav aria-label="Main">${link(true, '', 'Dashboard')}
       ${group('People', link(can('members.view'), 'members', 'Members'), link(can('members.edit'), 'new', 'Add member'), link(seesDues(), 'dues', onlyBadminton ? 'Badminton' : 'Subscription dues'), link(can('waiver.request') || can('waiver.approve'), 'waivers', 'Waive off'), link(can('messages.send') || can('problems.answer') || admin, 'messages', 'Messages'), link(can('review.show'), 'review', 'ExCom review'))}
-      ${group('Money', link(can('payments.receive') || can('reports.view'), 'collection', 'Daily collection'), link(can('payments.receive'), 'receive', 'Other payment'), link(can('billing.view'), 'invoices', 'Invoices'), link(can('desks.receive'), 'desks', 'Desks'), link(can('vouchers.create') || can('reports.view'), 'vouchers', 'Vouchers'), link(can('tally.export'), 'tally', 'Tally export'))}
-      ${group('Activities', link(can('events.manage') || can('events.view'), 'events', 'Events'), link(can('library.use'), 'library', 'Library'), link(can('offers.view'), 'offers', 'Sponsor offers'), link(can('displays.manage'), 'screens', 'Screens and notices'), link(can('padasala.view'), 'padasala', 'Padasala'))}
+      ${group('Money', link(can('payments.receive') || can('billing.view'), 'receipts', 'Payment receipts'), link(can('billing.view'), 'invoices', 'Invoices'), link(can('desks.receive'), 'desks', 'Desk payment'), link(can('vouchers.create') || can('reports.view'), 'vouchers', 'Vouchers'), link(can('ledgers.manage'), 'ledgers', 'Ledgers and banks'), link(can('tally.export'), 'tally', 'Tally export'))}
+      ${group('Activities', link(can('events.manage') || can('events.view'), 'events', 'Events'), link(can('library.use'), 'library', 'Library'), link(can('offers.view'), 'offers', 'Privilege offers'), link(can('displays.manage'), 'screens', 'Screens and notices'), link(can('padasala.view'), 'padasala', 'Padasala'))}
       ${group('Entry', link(can('access.view'), 'access', 'Access control'), link(can('access.check'), 'gate', 'Gate check'))}
       ${group('Admin', link(admin, 'staff', 'Staff logins'), link(admin, 'lists', 'Lists and forms'), link(admin, 'settings', 'Settings'), link(admin, 'import', 'Import'), link(admin, 'activity', 'Activity log'))}</nav>
     <span>${esc(me.full_name)}<br>${esc(me.role.replaceAll('_', ' '))}</span>
     <button id="pw">Change password</button><button id="out">Log out</button></header><main>${inner}</main>`;
   const page = location.hash.split('/')[1] || '';
-  const at = {member: 'members', pay: 'members', details: 'members', waive: 'members', person: 'members'}[page] || page;
+  const at = {member: 'members', pay: 'members', details: 'members', waive: 'members', person: 'members', family: 'members', receive: 'receipts'}[page] || page;
   root.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#/' + at));
   root.querySelectorAll('nav[aria-label=Main] a').forEach(a => { a.onclick = e => { if (a.getAttribute('href') === location.hash) { e.preventDefault(); route(); } }; });  // the same page again: start it fresh
   document.getElementById('out').onclick = () => { sessionStorage.removeItem('t'); me = null; forget(); go('#/login'); };
@@ -118,7 +121,7 @@ async function memberView(number) {
   const [label, cls] = STATUS[m.status] || [m.status, 'wa'];
   const blocked = m.status !== 'active'
     ? `<div class="msg ${cls}">${m.status === 'on_hold' ? 'This member is on hold' : 'This member has left'}. The member cannot log in or use any service.</div>` : '';
-  const subs = m.subscriptions.map(s => `<div class="row"><span><b>${esc(s.name)}</b><div class="mu">Paid up to ${date(s.paid_up_to)}${s.ended_on ? `. Stopped ${date(s.ended_on)}` : ''}</div>${can('members.edit') && s.code !== 'membership' && !s.ended_on ? `<button class="lnk" data-stop="${esc(s.code)}">Stop</button>` : ''}</span>
+  const subs = m.subscriptions.map(s => `<div class="row"><span><b>${esc(s.name)}</b><div class="mu">Paid up to ${date(s.paid_up_to)}${s.ended_on ? `. Stopped ${date(s.ended_on)}` : ''}</div>${can('members.edit') && s.code !== 'membership' && !s.ended_on ? `<button class="lnk" data-stop="${esc(s.code)}">Stop</button>` : ''} ${can('users.manage') ? `<button class="lnk" data-fix="${esc(s.code)}">Correct</button><div class="fx"></div>` : ''}</span>
     ${Number(s.due_now) > 0 ? `<span class="tag wa">${bd(s.due_now)} due</span>` : '<span class="tag ok">Up to date</span>'}</div>`).join('');
   const periods = m.subscriptions.flatMap(s => s.unpaid_periods.map(p => ({...p, name: s.name})))
     .sort((a, b) => a.start.localeCompare(b.start)).map(p => `<div class="row"><span><b>${esc(p.name)}: ${date(p.start)} to ${date(p.end)}</b>
@@ -128,7 +131,7 @@ async function memberView(number) {
       <div class="mu">Member ${esc(m.member_number)}${m.old_member_number ? ' · Old number ' + esc(m.old_member_number) : ''} · Joined ${date(m.date_joined)}</div>
       ${m.company_name || m.profession ? `<div class="mu">${[m.designation, m.profession, m.company_name].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
       <div style="margin-top:10px"><span class="tag ${cls}">${label}</span></div></div>
-      <a class="btn p" href="#/details/${encodeURIComponent(m.member_number)}">Full details</a>
+      <a class="btn p" href="#/details/${encodeURIComponent(m.member_number)}">${can('members.edit') ? 'Edit details' : 'Full details'}</a>
       ${can('payments.receive') ? `<a class="btn p" href="#/pay/${encodeURIComponent(m.member_number)}">Receive payment</a>` : ''}</div>
     ${blocked}
     <div class="grid"><section class="card"><h2>Outstanding dues</h2><div class="big">${bd(m.total_due)}</div>
@@ -140,6 +143,7 @@ async function memberView(number) {
       <div class="row"><span class="mu">Email</span><span>${esc(m.email || '-')}</span></div>
       <div class="row"><span class="mu">Company</span><span>${esc(m.company_name || '-')}</span></div>
       <div class="row"><span class="mu">CPR</span><span>${esc(m.cpr_masked || '-')}</span></div></section></div></div>`);
+  correctForm(number, m);
 }
 
 /* ---------- receive payment ---------- */
@@ -149,19 +153,20 @@ async function payView(number) {
   let m;
   try { m = await api('/members/' + encodeURIComponent(number)); }
   catch (e) { shell(`<div class="card"><div class="msg er">${esc(e.message)}</div></div>`); return; }
-  const methods = [['cash', 'Cash'], ['card', 'Card'], ['benefitpay', 'BenefitPay'], ['bank', 'Bank transfer']];
+  const L = await ledgers();
+  let due = 0;
   shell(`<div><h1>Receive payment</h1><div class="mu">${esc(m.name)} · Member ${esc(m.member_number)}</div></div>
     <div class="grid"><section class="card"><h2>What is being paid</h2>
       ${m.subscriptions.map(s => `<label class="opt"><input type="checkbox" class="sub" value="${esc(s.code)}" ${s.ended_on && !Number(s.due_now) ? 'disabled' : 'checked'}>
         <span style="flex:1"><b>${esc(s.name)}</b><div class="mu">Paid up to ${date(s.paid_up_to)}</div></span></label>`).join('')}
       <label class="f" for="mo">Number of months</label><input type="number" id="mo" min="1" max="60" value="1" style="max-width:120px">
-      <h2 style="margin-top:20px">Payment method</h2>
-      ${methods.map(([v, l], i) => `<label class="opt"><input type="radio" name="pm" value="${v}" ${i === 0 ? 'checked' : ''}> ${l}</label>`).join('')}</section>
+      <h2 style="margin-top:20px">Payment mode</h2><div id="pb" class="lib"></div></section>
     <section class="card" style="align-self:start"><h2>Check before saving</h2><div id="pv" class="mu">Calculating...</div><div id="e"></div>
       <button class="btn p" id="go" style="width:100%;margin-top:16px" disabled>Confirm and receive payment</button>
       <button class="btn" id="inv" style="width:100%;margin-top:10px">Print invoice only</button>
-      <div class="mu" style="margin-top:12px">A saved payment cannot be edited. A mistake is corrected with a reversal and a reason.</div></section></div>`);
+      <div class="mu" style="margin-top:12px">After saving, the payment mode can be corrected in Payment receipts. For any other mistake, return the receipt there and make a new one.</div></section></div>`);
   screenBar();
+  const box = payBox(document.getElementById('pb'), L, () => due);
   const codes = () => [...document.querySelectorAll('.sub:checked')].map(c => c.value);
   const months = () => Math.max(1, Math.min(60, parseInt(document.getElementById('mo').value || '1', 10)));
   const go = document.getElementById('go'), pv = document.getElementById('pv'), err = document.getElementById('e');
@@ -175,6 +180,7 @@ async function payView(number) {
         + `<div class="row mu"><span>VAT 10%</span><span>${Number(r.vat).toFixed(3)}</span></div>`
         + `<div class="row" style="font-size:18px;font-weight:700;color:var(--ink)"><span>Total</span><span>${bd(r.amount_due)}</span></div>`;
       go.disabled = false;
+      due = r.amount_due; box.show();
       showBill({name: m.name, number: m.member_number, lines: r.lines.map(l => [l.name, l.amount]), vat: r.vat, total: r.amount_due});
     } catch (e) { pv.textContent = ''; showError(err, e); }
   }
@@ -184,12 +190,12 @@ async function payView(number) {
   async function submit(force) {
     go.disabled = true;
     try {
-      const method = document.querySelector('input[name=pm]:checked').value;
-      const r = await api(`/members/${encodeURIComponent(number)}/payments`, {method: 'POST', body: {months: months(), codes: codes(), method, force}});
+      const parts = box.parts();
+      const r = await api(`/members/${encodeURIComponent(number)}/payments`, {method: 'POST', body: {months: months(), codes: codes(), parts, force}});
       shell(`<div class="card" style="max-width:520px"><h1>Payment received</h1>
         <div class="row"><span class="mu">Receipt</span><b>${esc(r.receipt_no)}</b></div>
         <div class="row"><span class="mu">Amount</span><b>${bd(r.amount)}</b></div>
-        <div class="row"><span class="mu">Method</span><span>${esc(r.method)}</span></div>
+        <div class="row"><span class="mu">Payment mode</span><span>${esc(r.method)}</span></div>
         ${Object.entries(r.paid_up_to).map(([k, v]) => `<div class="row"><span class="mu">${esc(m.subscriptions.find(x => x.code === k)?.name || SUBNAME[k] || k)} paid up to</span><span>${date(v)}</span></div>`).join('')}
         <p><button class="btn p" onclick="openReceipt('${esc(r.receipt_no)}')">View / print receipt</button> <a class="btn" href="#/member/${encodeURIComponent(number)}">Back to member</a></p><div id="sb"></div></div>`);
       sendBox(document.getElementById('sb'), r.receipt_no, {emailed: r.emailed, email: m.email, mobile: m.whatsapp || m.mobile});
@@ -207,27 +213,6 @@ async function payView(number) {
   document.getElementById('inv').onclick = async () => {
     const w = window.open('', '_blank');
     try { const {url} = await api(`/members/${encodeURIComponent(number)}/dues-invoice?months=${months()}&codes=${codes().join(',')}`); if (w) w.location = url; } catch (e) { if (w) w.close(); showError(err, e); }
-  };
-}
-
-/* ---------- import members (admin) ---------- */
-function importView() {
-  shell(`<div><h1>Import members</h1><div class="mu">Upload the Odoo members export (.xlsx). Members already in the system are skipped, so it is safe to upload again.</div></div>
-    <div class="card" style="max-width:640px"><form id="f"><input type="file" id="file" accept=".xlsx" required aria-label="Excel file">
-    <div id="e"></div><button class="btn p" id="go" style="margin-top:16px">Import</button></form><div id="out" style="margin-top:16px"></div></div>`, 'import');
-  document.getElementById('f').onsubmit = async ev => {
-    ev.preventDefault();
-    const go = document.getElementById('go'), err = document.getElementById('e'), out = document.getElementById('out');
-    go.disabled = true; err.innerHTML = ''; out.textContent = 'Importing...';
-    try {
-      const fd = new FormData(); fd.append('file', document.getElementById('file').files[0]);
-      const res = await fetch('/admin/import-members', {method: 'POST', headers: {Authorization: 'Bearer ' + token()}, body: fd});
-      const r = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(typeof r.detail === 'string' ? r.detail : 'The import failed');
-      out.innerHTML = `<div class="msg ok">${r.created} members added, ${r.skipped_existing} already existed.</div>
-        ${r.review.length ? `<h2 style="margin-top:16px">To review (${r.review.length})</h2>` + r.review.map(x => `<div class="row"><span>Row ${esc(x.row)} ${x.member_number ? '· member ' + esc(x.member_number) : ''}</span><span class="mu">${esc(x.issue)}</span></div>`).join('') : '<div class="mu" style="margin-top:8px">Nothing needs review.</div>'}`;
-    } catch (e) { out.textContent = ''; showError(err, e); }
-    go.disabled = false;
   };
 }
 
@@ -250,7 +235,9 @@ async function draw() {
   if (page === 'padasala' && can('padasala.view')) return padasalaView();
   if (page === 'member' && arg) return memberView(decodeURIComponent(arg)).then(() => fullMember(decodeURIComponent(arg)));
   if (page === 'password') return passwordView();
-  if (page === 'collection' && (can('payments.receive') || can('reports.view'))) return collectionView(arg);
+  if (page === 'receipts' && (can('payments.receive') || can('billing.view'))) return receiptsView();
+  if (page === 'ledgers' && can('ledgers.manage')) return ledgersView();
+  if (page === 'family' && arg && can('members.edit')) return newPersonView(decodeURIComponent(arg), sub);
   if (page === 'access' && can('access.view')) return accessView(arg);
   if (page === 'gate' && can('access.check')) return gateView();
   if (page === 'dues' && seesDues()) return duesView(arg);
@@ -271,25 +258,28 @@ async function draw() {
   if (page === 'details' && arg) return detailsView(decodeURIComponent(arg));
   if (page === 'new' && can('members.edit')) return addMemberView();
   if (page === 'pay' && arg) return payView(decodeURIComponent(arg));
-  if (page === 'import' && can('users.manage')) return Promise.resolve(importView()).then(dataTools);
+  if (page === 'import' && can('users.manage')) return importView().then(dataTools);
   if (page === 'members' && can('members.view')) return membersView();
   if (page) history.replaceState(null, '', '#/');
   return boardView();
 }
 /* ---------- full member details ---------- */
 async function detailsView(number) {
+  const L = await lists();
   const tabs = {
-    Personal: ['title', 'name', 'cpr', 'old_member_number', 'date_joined', 'date_of_birth', 'blood_group', 'education', 'interests', 'proposed_by', 'seconded_by'],
+    Personal: ['member_number', 'title', 'name', 'cpr', 'old_member_number', 'date_joined', 'date_of_birth', 'blood_group', 'education', 'interests', 'proposed_by', 'seconded_by'],
     Contact: ['mobile', 'whatsapp', 'phone', 'email', 'address_bahrain', 'address_india', 'kerala_district', 'emergency_bahrain', 'emergency_india'],
     Work: ['profession', 'designation', 'company_name', 'other_clubs'],
     Vehicles: ['vehicles'],
   };
-  const labels = {cpr: 'CPR', date_joined: 'Date joined', date_of_birth: 'Date of birth', education: 'Highest education',
+  const DISTRICTS = ['Alappuzha', 'Ernakulam', 'Idukki', 'Kannur', 'Kasaragod', 'Kollam', 'Kottayam', 'Kozhikode', 'Malappuram', 'Palakkad', 'Pathanamthitta', 'Thiruvananthapuram', 'Thrissur', 'Wayanad'];
+  const labels = {member_number: 'Member number', cpr: 'CPR', date_joined: 'Date joined', date_of_birth: 'Date of birth', education: 'Highest education',
     address_bahrain: 'Bahrain address', address_india: 'India address', emergency_bahrain: 'Emergency contact in Bahrain (name and number)',
     emergency_india: 'Emergency contact in India (name and number)', whatsapp: 'WhatsApp', company_name: 'Company',
     interests: 'Interests (separate with commas)', children: 'Children (names, separate with commas)', vehicles: 'Vehicle numbers (separate with commas)'};
   const choices = {blood_group: ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'],
-    education: ['Degree', 'Post graduation', 'B.Tech', '+2', '10th', 'Nil']};
+    education: L.education, title: L.title, kerala_district: DISTRICTS};
+  const typed = {profession: L.profession, designation: L.designation, company_name: L.company};
   const label = k => labels[k] || (k[0].toUpperCase() + k.slice(1)).replaceAll('_', ' ');
   shell('<div class="card">Loading...</div>');
   let d = {};
@@ -300,32 +290,22 @@ async function detailsView(number) {
     const v = d[k] || '';
     const input = choices[k]
       ? `<select data-k="${k}"><option value=""></option>${[...new Set([...choices[k], v].filter(Boolean))].map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
-      : `<input data-k="${k}" type="${k.startsWith('date_') ? 'date' : 'text'}" value="${esc(v)}">`;
-    return `<label class="f">${esc(label(k))}${input}</label>`;
+      : `<input data-k="${k}" type="${k.startsWith('date_') ? 'date' : 'text'}" value="${esc(v)}" ${typed[k] ? `list="dl_${k}"` : ''} ${k === 'member_number' && !can('members.number') ? 'readonly' : ''}>${typed[k] ? `<datalist id="dl_${k}">${typed[k].map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}${k === 'interests' ? `<div class="tabs" style="margin-top:6px">${L.interests.map(x => `<button type="button" class="chip" data-int="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}`;
+    return `<div class="f" ${k === 'interests' ? 'style="grid-column:1/-1"' : ''}><label>${esc(label(k))}${input}</label></div>`;
   };
-  const names = number ? Object.keys(tabs) : ['New member'];
-  const fields = t => number ? tabs[t] : ['name', 'cpr', 'email', 'mobile', 'whatsapp', 'member_number', 'date_joined'];
   const back = number ? `#/member/${encodeURIComponent(number)}` : '#/members';
-  shell(`<div><h1>${number ? esc(d.name) : 'Add member'}</h1><div class="mu">${number ? 'Member ' + esc(number) + '. Save each tab before opening another.' : 'Leave member number empty to use the next number. Date joined empty means today.'} <a href="${back}">Back</a></div></div>
-    ${number ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">${names.map(t => `<button class="btn tab" data-t="${t}">${t}</button>`).join('')}</div>` : ''}
-    <section class="card" style="max-width:520px"><fieldset id="fs" ${edit ? '' : 'disabled'} style="border:0;padding:0;margin:0"></fieldset><div id="e"></div>
-    ${edit ? '<button class="btn p" id="save" style="margin-top:16px">Save</button>' : ''}</section>`);
-  let tab = names[0];
-  const draw = () => {
-    document.getElementById('fs').innerHTML = fields(tab).map(field).join('');
-    document.getElementById('e').innerHTML = '';
-    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('p', b.dataset.t === tab));
-  };
-  document.querySelectorAll('.tab').forEach(b => { b.onclick = () => { tab = b.dataset.t; draw(); }; });
-  draw();
+  shell(`<div class="lib"><h1>${esc(d.name)}</h1><p class="mu">Member ${esc(number)}. <a href="${back}">Back to the member page</a>. Family, photos, status and subscriptions are changed there.</p>
+    <fieldset id="fs" ${edit ? '' : 'disabled'}>${Object.keys(tabs).map(t => `<section class="card"><h2>${t}</h2><div class="fil">${tabs[t].map(field).join('')}</div></section>`).join('')}</fieldset><div id="e"></div>
+    ${edit ? '<button class="p go" id="save">Save all details</button>' : ''}</div>`);
+  document.querySelectorAll('[data-int]').forEach(b => { b.onclick = () => { const x = document.querySelector('[data-k=interests]'), now = x.value.split(',').map(v => v.trim()).filter(Boolean); x.value = (now.includes(b.dataset.int) ? now.filter(v => v !== b.dataset.int) : [...now, b.dataset.int]).join(', '); }; });
   if (!edit) return;
   document.getElementById('save').onclick = async () => {
     const body = {};
     document.querySelectorAll('#fs [data-k]').forEach(i => { body[i.dataset.k] = i.value.trim() || null; });
     const msg = document.getElementById('e');
     try {
-      if (!number) { const r = await api('/members', {method: 'POST', body}); go('#/member/' + encodeURIComponent(r.member_number)); return; }
-      await api(`/members/${encodeURIComponent(number)}/details`, {method: 'PUT', body});
+      const r = await api(`/members/${encodeURIComponent(number)}/details`, {method: 'PUT', body});
+      if (r.member_number !== number) { go('#/details/' + encodeURIComponent(r.member_number)); return; }
       Object.assign(d, body);
       msg.innerHTML = '<div class="msg ok">Saved.</div>';
     } catch (e) { showError(msg, e); }
@@ -361,12 +341,10 @@ async function fullMember(number) {
   }
   const people = await api(url + '/family'), edit = can('members.edit');
   box.insertAdjacentHTML('afterbegin', `<section class="card lib" style="margin-top:12px"><h2>Family: associate members</h2><p class="mu">Each person has a profile and an entry card. They can take any subscription except Membership.</p>
-    ${people.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Relation</th><th>Date of birth</th><th>Blood group</th><th>Entry card</th><th></th></tr></thead><tbody>${people.map(p => `<tr><td data-l="Name"><a href="#/person/${p.id}"><b>${esc(p.name)}</b></a></td><td data-l="Relation">${p.relation === 'spouse' ? 'Spouse' : 'Child'}</td><td data-l="Date of birth">${date(p.date_of_birth)}</td><td data-l="Blood group">${esc(p.blood_group || '-')}</td><td data-l="Entry card">${p.ok ? (p.exception_reason ? 'Exception: ' + esc(p.exception_reason) : 'Active') : esc(p.note)}</td><td data-l=""><a class="btn s" href="#/person/${p.id}">Open profile</a></td></tr>`).join('')}</tbody></table></div>` : '<p>No family added.</p>'}${!people.length && (d.spouse || d.children) ? `<div class="msg wa">In the old record: ${[d.spouse && 'spouse ' + d.spouse, d.children && 'children ' + d.children].filter(Boolean).map(esc).join(', ')}. Add each person below to give them a profile and a card.</div>` : ''}
-    ${edit ? `<details><summary class="lnk" style="padding:10px 0">Add spouse or child</summary><div class="fil" style="margin-top:8px"><div class="f"><label for="fr">Relation</label><select id="fr"><option value="spouse">Spouse</option><option value="child">Child</option></select></div><div class="f"><label for="fn">Name</label><input id="fn"></div><div class="f"><label for="fd">Date of birth</label><input id="fd" type="date"></div><div class="f"><label for="fm">Mobile</label><input id="fm" type="tel"></div>
-      <div class="f"><label for="fb">Blood group</label><select id="fb"><option value=""></option>${['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map(b => `<option>${b}</option>`).join('')}</select></div><div class="f"><label for="fx">Exception reason (only for a child of 18 or over)</label><input id="fx"></div></div><button class="p" id="fa">Add</button></details><button id="fc" style="margin-top:10px">Open entry cards</button>` : ''}<div id="fe"></div></section>`);
+    ${people.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Relation</th><th>Date of birth</th><th>Blood group</th><th>Entry card</th><th></th></tr></thead><tbody>${people.map(p => `<tr><td data-l="Name"><a href="#/person/${p.id}"><b>${esc(p.name)}</b></a></td><td data-l="Relation">${p.relation === 'spouse' ? 'Spouse' : 'Child'}</td><td data-l="Date of birth">${date(p.date_of_birth)}</td><td data-l="Blood group">${esc(p.blood_group || '-')}</td><td data-l="Entry card">${p.ok ? 'Active' : esc(p.note)}</td><td data-l=""><a class="btn s" href="#/person/${p.id}">Open profile</a></td></tr>`).join('')}</tbody></table></div>` : '<p>No family added.</p>'}${!people.length && (d.spouse || d.children) ? `<div class="msg wa">In the old record: ${[d.spouse && 'spouse ' + d.spouse, d.children && 'children ' + d.children].filter(Boolean).map(esc).join(', ')}. Press Add spouse or Add child to give each person a profile and a card.</div>` : ''}
+    ${edit ? `<div class="lbar" style="margin:12px 0 0">${people.some(p => p.relation === 'spouse') ? '' : `<a class="btn p" href="#/family/${encodeURIComponent(number)}/spouse">Add spouse</a>`}<a class="btn p" href="#/family/${encodeURIComponent(number)}/child">Add child</a><button id="fc">Open entry cards</button></div>` : ''}<div id="fe"></div></section>`);
   if (edit) {
     const run = async fn => { try { await fn(); } catch (e) { showError(box.querySelector('#fe'), e); } };
-    box.querySelector('#fa').onclick = () => run(async () => { const r = await api(url + '/family', {method: 'POST', body: {relation: jf('fr'), name: jf('fn'), date_of_birth: jf('fd') || null, mobile: jf('fm') || null, blood_group: jf('fb') || null, exception_reason: jf('fx') || null}}); go('#/person/' + r.id); });
     box.querySelector('#fc').onclick = () => run(async () => { location.href = (await api(url + '/cards-link')).url; });
     const types = await api('/settings/subscriptions');
     box.insertAdjacentHTML('beforeend', `<section class="card lib" style="margin-top:12px"><h2>Add subscription</h2><div class="fil"><div class="f"><label for="np">For</label><select id="np"><option value="">${esc(d.name)} (member)</option>${people.map(p => `<option value="${p.id}">${esc(p.name)} (${esc(p.relation)})</option>`).join('')}</select></div>
@@ -383,7 +361,7 @@ async function fullMember(number) {
   }
   if (can('billing.view') || can('payments.receive')) {
     const due = (await api('/bills?show=open&member_number=' + encodeURIComponent(number))).rows;
-    if (due.length) box.insertAdjacentHTML('afterbegin', `<section class="card" style="margin-top:12px"><h2>Other amounts due</h2>${due.map(x => `<div class="row"><span><b>${esc(x.text)}</b><div class="mu">${esc(x.number || 'Not invoiced')} · due ${date(x.due_date)}</div></span><span>${bd(x.balance)} ${can('payments.receive') ? `<a class="btn s" href="#/receive/bill-${x.id}">Receive</a>` : ''}</span></div>`).join('')}</section>`);
+    if (due.length) box.insertAdjacentHTML('afterbegin', `<section class="card" style="margin-top:12px"><h2>Other amounts due</h2>${due.map(x => `<div class="row"><span><b>${esc(x.text)}</b><div class="mu">${esc(x.number || 'Not invoiced')} · due ${date(x.due_date)}</div></span><span>${bd(x.balance)} ${x.number && can('payments.receive') ? `<a class="btn s" href="#/receive/bill-${x.id}">Receive</a>` : x.number ? '' : '<a class="btn s" href="#/invoices/open">Make the invoice first</a>'}</span></div>`).join('')}</section>`);
   }
   if (can('members.edit')) {
     box.insertAdjacentHTML('beforeend', '<section class="card" style="margin-top:12px"><h2>Member login</h2><div class="mu">The BKS Elite app opens at ' + esc(location.origin) + '/app</div><button class="btn" id="lc">Give login code</button><div id="lo"></div></section>');
@@ -403,6 +381,7 @@ async function fullMember(number) {
     } catch (e) { showError(box.querySelector('#ph'), e); }
   }; });
   if (can('messages.send') || can('payments.receive')) await remindBox(number, box);
+  await oldPayments(number, box);
   if (can('access.view')) await memberAccess(number, box);
   if (can('waiver.request')) box.insertAdjacentHTML('beforeend', `<p style="text-align:right"><a class="mu" href="#/waive/${encodeURIComponent(number)}">Request waive off</a></p>`);
   const b = box.querySelector('#sb');
@@ -509,42 +488,38 @@ async function dataTools() {
 
 export const openReceipt = window.openReceipt = async no => { location.href = (await api(`/receipts/${encodeURIComponent(no)}/link`)).url; };
 
-async function collectionView(day) {
-  const r = await api('/collection' + (day ? '?day=' + day : ''));
-  const METHOD = {cash: 'Cash', card: 'Card', benefitpay: 'BenefitPay', bank: 'Bank transfer'};
-  const extra = (title, note, o) => (Object.keys(o).length ? `<section class="card"><h2>${title}</h2><div class="mu">${note}</div>${rows(o)}</section>` : '');
-  const rows = o => Object.entries(o).map(([k, v]) => `<div class="row"><span class="mu">${esc(METHOD[k] || k)}</span><b>BD ${v}</b></div>`).join('');
-  shell(`<div><h1>Daily collection</h1><input type="date" id="cd" value="${r.day}" aria-label="Day"></div>
-    <section class="card" style="margin-top:12px"><h2>Total BD ${r.total}</h2>${rows(r.methods)}<h2>By staff</h2>${rows(r.staff)}</section>
-    <div class="stats">${extra('Received at desks', 'Not in the total above. The desk keeps it until it settles.', r.desks)}${extra('Desks settled today', 'Handed to the office today.', r.settled)}${extra('Paid out by voucher', 'Not taken off the total above.', r.paid_out)}</div>
-    <section class="card" style="margin-top:12px"><h2>Receipts (${r.rows.length})</h2><div id="ce"></div>
-    ${r.rows.map(x => `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:6px 0"><span style="flex:1"><b>${esc(x.name)}</b> · BD ${x.amount}<span class="mu" style="display:block">${esc(x.receipt_no)} · ${esc(x.about)} · ${METHOD[x.method]} · ${esc(x.by)}</span></span>
-      <button class="btn view" data-no="${esc(x.receipt_no)}">View</button>${can('payments.reverse') && !x.receipt_no.endsWith('-R') ? `<button class="btn rv" data-no="${esc(x.receipt_no)}">Reverse</button>` : ''}</div>`).join('')}</section>`);
-  document.getElementById('cd').onchange = e => go('#/collection/' + e.target.value);
-  document.querySelectorAll('.view').forEach(b => { b.onclick = () => openReceipt(b.dataset.no); });
-  document.querySelectorAll('.rv').forEach(b => { b.onclick = () => {
-    b.parentElement.insertAdjacentHTML('beforeend', '<input placeholder="Reason" aria-label="Reason"><button class="btn p">Confirm reverse</button>');
-    b.hidden = true;
-    const box = b.parentElement;
-    box.lastElementChild.onclick = async () => {
-      try { await api(`/receipts/${encodeURIComponent(b.dataset.no)}/reverse`, {method: 'POST', body: {reason: box.querySelector('input').value.trim()}}); route(); }
-      catch (e) { showError(document.getElementById('ce'), e); }
-    };
-  }; });
-}
-
 /* Access control and event pass screens. Uses its api, shell, esc and can. */
 export const jf = id => document.getElementById(id).value.trim();
 export const act = async (fn, redraw) => { try { await fn(); await redraw(); } catch (e) { showError(document.getElementById('xe'), e); } };
 
 async function settingsView() {
-  const types = await api('/settings/subscriptions');
-  shell(`<div><h1>Subscription settings</h1><div class="mu">Monthly rates before 10% VAT.</div></div><div id="xe"></div>
-    ${types.map(t => `<section class="card"><h2>${esc(t.name)}</h2>${t.code === 'membership' ? '<div class="mu">Main members only.</div>' : `<label><input type="checkbox" data-ff="${esc(t.code)}" ${t.for_family ? 'checked' : ''}> Spouse and children (associate members) can take it</label>`}${t.charges.map(c => `<div>${esc(c.name)}: ${c.rates.map(r => `BD ${r.rate} from ${esc(r.from)}`).join(', ')}</div>`).join('')}</section>`).join('')}
-    <section class="card"><h2>Change a rate or add a subscription</h2><label class="f">Subscription<input id="rs" list="subs"></label><datalist id="subs">${types.map(t => `<option value="${esc(t.name)}">`).join('')}</datalist>
-    <label class="f">Charge name<input id="rc"></label><label class="f">Monthly rate (BD)<input id="rr" type="number" step="0.001" min="0"></label><label class="f">From date<input id="rf" type="date"></label><button class="btn p" id="rb">Save</button></section>`, 'settings');
+  const [types, L] = await Promise.all([api('/settings/subscriptions'), ledgers()]);
+  shell(`<div><h1>Settings</h1><div class="mu">Subscriptions, with monthly rates before 10% VAT.</div></div><div id="xe"></div>
+    <datalist id="lgs">${L.rows.filter(x => x.kind === 'income').map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>
+    ${types.map(t => `<section class="card lib" data-t="${esc(t.code)}"><h2>${esc(t.name)}</h2><div class="fil"><div class="f"><label>Name<input class="tn" value="${esc(t.name)}"></label></div></div>
+      ${t.code === 'membership' ? '<p class="mu">Main members only.</p>' : `<label><input type="checkbox" class="rm_" ${t.requires_membership ? 'checked' : ''}>Only for people with Membership</label><br><label><input type="checkbox" data-ff="${esc(t.code)}" ${t.for_family ? 'checked' : ''}>Spouse and children (associate members) can take it</label>`}
+      ${t.charges.map(c => `<div class="ln" data-c="${c.id}"><div class="fil" style="margin:0"><div class="f"><label>Charge<input class="cn" value="${esc(c.name)}"></label></div><div class="f"><label>Ledger<input class="cl" list="lgs" value="${esc(c.ledger || '')}"></label></div></div><p style="margin:10px 0 0">${c.rates.map(r => `<span class="chip" style="cursor:default">BD ${r.rate} from ${date(r.from)}${c.rates.length > 1 ? ` <button class="lnk" data-rr="${r.id}">Remove</button>` : ''}</span>`).join(' ')}</p></div>`).join('')}<button class="p sv">Save ${esc(t.name)}</button></section>`).join('')}
+    <section class="card lib"><h2>Change a rate, or add a subscription</h2><p class="mu">For a new rate, choose the subscription and charge and give the date it starts. A new name makes a new subscription.</p><div class="fil"><div class="f"><label>Subscription<input id="rs" list="subs"></label></div><datalist id="subs">${types.map(t => `<option value="${esc(t.name)}">`).join('')}</datalist>
+    <div class="f"><label>Charge name<input id="rc" list="chs"></label></div><datalist id="chs">${types.flatMap(t => t.charges).map(c => `<option value="${esc(c.name)}">`).join('')}</datalist><div class="f"><label>Monthly rate (BD)<input id="rr" type="number" step="0.001" min="0"></label></div><div class="f"><label>From date<input id="rf" type="date"></label></div><button class="p" id="rb">Save rate</button></div></section>`);
   document.querySelectorAll('[data-ff]').forEach(c => { c.onchange = () => act(() => api('/settings/subscriptions/family', {method: 'PUT', body: {code: c.dataset.ff, on: c.checked}}), async () => {}); });
+  document.querySelectorAll('[data-t]').forEach(box => { box.querySelector('.sv').onclick = () => act(() => api('/settings/subscriptions/' + box.dataset.t, {method: 'PUT', body: {name: box.querySelector('.tn').value, requires_membership: box.querySelector('.rm_')?.checked ?? false, charges: [...box.querySelectorAll('[data-c]')].map(x => ({id: Number(x.dataset.c), name: x.querySelector('.cn').value, ledger: x.querySelector('.cl').value}))}}), async () => { await route(); document.getElementById('xe').innerHTML = '<div class="msg ok">Saved.</div>'; }); });
+  document.querySelectorAll('[data-rr]').forEach(b => sure(b, 'Press again', () => act(() => api(`/settings/rates/${b.dataset.rr}/remove`, {method: 'POST'}), route)));
   document.getElementById('rb').onclick = () => act(() => api('/settings/rates', {method: 'POST', body: {subscription: jf('rs'), charge: jf('rc'), monthly_rate: jf('rr'), valid_from: jf('rf')}}), route);
+}
+
+/* The admin corrects a member's subscription. */
+function correctForm(number, m) {
+  document.querySelectorAll('[data-fix]').forEach(b => { b.onclick = () => {
+    const s = m.subscriptions.find(x => x.code === b.dataset.fix), out = b.parentElement.querySelector('.fx');
+    document.querySelectorAll('.fx').forEach(x => { x.innerHTML = ''; });
+    out.innerHTML = `<label class="f">Paid up to<input class="pu" type="date" value="${s.paid_up_to}"></label>${s.code === 'membership' ? '' : `<label class="opt" style="border:0"><input type="checkbox" class="ru" ${s.ended_on ? '' : 'checked'}> Running</label><label class="f">Last day, when it is stopped<input class="ld" type="date" value="${s.ended_on || ''}"></label>`}<label class="f">Reason<input class="wy" maxlength="300"></label><button class="btn p s" style="margin-top:10px">Save</button> <button class="btn s no" style="margin-top:10px">Close</button><div class="er_"></div>`;
+    out.querySelector('.no').onclick = () => { out.innerHTML = ''; };
+    out.querySelector('.p').onclick = async () => {
+      const v = c => out.querySelector(c)?.value || null;
+      try { await api(`/members/${encodeURIComponent(number)}/subscriptions`, {method: 'PUT', body: {code: s.code, paid_up_to: v('.pu'), running: out.querySelector('.ru')?.checked ?? true, ended_on: v('.ld'), reason: v('.wy') || ''}}); route(); }
+      catch (e) { showError(out.querySelector('.er_'), e); }
+    };
+  }; });
 }
 
 window.addEventListener('hashchange', route);

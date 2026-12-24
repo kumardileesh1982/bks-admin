@@ -239,7 +239,12 @@ class Gateway:
         """Give the door what changed since last time. People added to the device by hand are never touched."""
         doors = sorted({d["door_no"] for d in group})
         host = group[0]["host"]
-        want = {p["id"]: {**p, "doors": doors} for p in self.state["plan"]["people"]}
+        want = {}  # each door has its own entry mode, so a person may be allowed at one door only
+        for p in self.state["plan"]["people"]:
+            mine = sorted({d["door_no"] for d in group if "devices" not in p or d["id"] in p["devices"]})
+            if mine:
+                old = want.get(p["id"])
+                want[p["id"]] = {**{k: v for k, v in p.items() if k != "devices"}, "end": max(p["end"], old["end"]) if old else p["end"], "doors": sorted({*mine, *(old["doors"] if old else [])})}
         held = self.state["held"].setdefault(host, {})
         gone = [i for i, p in held.items() if i not in want or want[i]["card"] != p["card"]]
         for i in gone:
@@ -249,7 +254,7 @@ class Gateway:
                 self.dirty = True
         for i, p in want.items():
             if held.get(i) != p:
-                hik.save_person(p, doors)
+                hik.save_person(p, p["doors"])
                 with self.lock:
                     held[i], self.dirty = p, True
                 self.run_jobs(group)  # a long first update must not delay "open now"
@@ -296,7 +301,7 @@ class Gateway:
             if not plate or plate == "UNKNOWN" or time.time() - self.last_plate.get((d["id"], plate), 0) < 10:
                 continue
             self.last_plate[(d["id"], plate)] = time.time()
-            known = self.state["plan"]["plates"].get(plate)
+            known = d.get("plates", self.state["plan"]["plates"]).get(plate)
             ok = d["direction"] == "out" or bool(known and known["end"] >= str(now.date()))
             note = "Exit" if d["direction"] == "out" else "OK" if ok else "Not on the allowed list"
             if ok and abs((now - at).total_seconds()) > 60:

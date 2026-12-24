@@ -5,10 +5,11 @@ One FastAPI app with a PostgreSQL database: the staff website, the member page a
 ## What is built
 - **People**: members with full details and required fields chosen by the admin; spouse and children as associate members with their own profile and subscriptions (never Membership); search by category with export; photos; Excel import and update
 - **Subscriptions**: monthly periods, payment, receipts, reversal, dues by date, waive off with approval, stopping a subscription
-- **Other money**: payers (company, organisation, individual), invoices, recurring charges that show as due without an invoice, general receipts, payment vouchers, desks with settlement, daily collection
-- **Events**: hall booking without overlaps, registrations (also from Jotform Excel), QR passes, gate, brochure and calendar for members
-- **Sponsor offers**: discounts, privileges and free offers with limits, privilege card with a number that changes every minute, private check page for providers
-- **Access control**: gates and cameras, manual allow or block, entry log, gateway PC for Hikvision
+- **Other money**: payers, invoices, recurring charges, payment receipts made from an invoice or directly into a ledger, split payments, payment vouchers, desks with their own payment windows, plain receipts and a tracking list (desk money is never sent to the accounts or Tally). A receipt can change its ledger and payment mode; anything else is returned and made new
+- **Ledgers and banks**: the names used in Tally, bank accounts with their purpose
+- **Events**: hall booking with start and end date and time, a registration form for each event with a public link, Jotform Excel, QR passes, who may enter, brochure and calendar for members
+- **Privilege offers**: discounts, privileges and free offers with limits, privilege card with a number that changes every minute, private check page for providers
+- **Access control**: an entry mode for each door (members, registered guests and members, registered guests, registered members), gates and cameras, manual allow or block, entry log, gateway PC for Hikvision
 - **Library**: issue and return with receipts, labels, transactions, reports, guests with deposit
 - **Office**: dashboard by role, staff logins and roles, lists and forms, settings, activity log
 - **Pages for phones**: `/static/me.html` (member), `/static/check.html` (provider), `/static/pass.html` (guest)
@@ -36,6 +37,9 @@ App Store and Play Store versions of BKS Elite. They need Apple and Google devel
 | `app/api_offers.py`, `app/api_events.py` | Sponsor offers and events |
 | `app/api_lists.py`, `app/static/people.js` | Lists, required fields, add member, associate profiles |
 | `app/messaging.py`, `app/api_messages.py` | Reminders, email queue, texts, problems from members |
+| `app/pay.py` | Payment methods and split payments |
+| `app/api_ledgers.py`, `app/static/ledgers.js` | Ledgers and bank accounts |
+| `app/api_import.py`, `app/static/import.js` | Import with matching of the columns |
 | `app/api_tally.py` | Tally export |
 | `app/api_screens.py`, `app/static/screens.js` | Notices, hall screens, ExCom review, Padasala link |
 | `app/static/me.js`, `app/static/sw.js` | The BKS Elite app |

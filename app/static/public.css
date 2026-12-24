@@ -5,7 +5,7 @@ h1{font-size:24px;margin:6px 0}h2{font-size:18px;margin:22px 0 10px}p{margin:8px
 .box{background:#fff;border:1px solid #DDE1DD;border-radius:14px;padding:18px;margin:12px 0}
 button,.btn{font-family:inherit;font-size:17px;font-weight:600;line-height:1.2;min-height:50px;padding:12px 18px;border-radius:10px;border:1px solid #143F3B;background:#fff;color:#143F3B;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
 button.p,.btn.p{background:#143F3B;color:#fff}button.w,.btn.w{width:100%}button:disabled{opacity:.5}
-input{font:inherit;width:100%;min-height:52px;padding:10px 14px;border:1px solid #8D9791;border-radius:10px;background:#fff;color:inherit}
+input,select{font:inherit;width:100%;min-height:52px;padding:10px 14px;border:1px solid #8D9791;border-radius:10px;background:#fff;color:inherit}
 label{display:block;font-size:15px;color:#566069;margin:12px 0 5px}
 .num{font-size:34px;font-weight:700;letter-spacing:.14em;text-align:center}
 .res{border-radius:14px;padding:22px;text-align:center;font-size:18px;margin:14px 0}.res>b{display:block;font-size:32px;line-height:1.2}.yes{background:#E3F3E8;color:#17613A}.no{background:#FBE4E4;color:#9A1F1F}
@@ -16,3 +16,4 @@ video{width:100%;border-radius:12px;margin-top:12px}.poster{width:100%;border-ra
 .bar_{height:5px;background:#ffffff33;border-radius:9px;overflow:hidden}.bar_ i{display:block;height:100%;background:#fff;width:100%}
 .people{display:flex;gap:8px;overflow-x:auto;padding:4px 0}.people button{flex:none;min-height:42px;padding:8px 14px;font-size:15px}.people .on{background:#143F3B;color:#fff}
 :focus-visible{outline:3px solid #E0A100;outline-offset:2px}
+[hidden]{display:none!important}

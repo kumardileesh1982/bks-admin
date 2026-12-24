@@ -2,21 +2,22 @@
 import hashlib
 import hmac
 import io
-from datetime import date
 from decimal import Decimal
 
 import segno
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import models as m
 from .api_members import today
 from .auth import require, require_any
+from .api_ledgers import check
 from .deps import get_db
+from .pay import Part, parts_of, read, words
 from .security import _secret
-from .services import BillingError, reverse_payment
+from .services import BillingError, audit, reverse_payment
 
 router = APIRouter()
 ITEMS = {"subscription": "MEMBERSHIP SUBSCRIPTION", "building": "BUILDING MAINTENANCE"}
@@ -53,7 +54,7 @@ def receipt(no: str, t: str, s: Session = Depends(get_db)):
         lines = [{"text": b.lines[0]["text"] + (f" and {len(b.lines) - 1} more" if len(b.lines) > 1 else ""), "invoice": b.number, "from": b.period_from, "to": b.period_to,
                   "amount": f"{a.amount:.3f}"} for a, b in s.execute(select(m.BillAllocation, m.Bill).join(m.Bill, m.Bill.id == m.BillAllocation.bill_id)
                                                                      .where(m.BillAllocation.payment_id == p.id).order_by(m.Bill.id))]
-        return {"kind": p.kind, "receipt_no": p.receipt_no, "date": p.paid_on, "method": p.method, "reference": p.reference, "by": p.created_by, "name": p.payer_name,
+        return {"kind": p.kind, "receipt_no": p.receipt_no, "date": p.paid_on, "method": p.method, "method_text": words(p), "reference": p.reference, "details": p.details, "by": p.created_by, "name": p.payer_name,
                 "member_number": member.member_number if member else "", "vat_number": party.vat_number if party else None, "about": p.about, "desk": desk.name if desk else None,
                 "lines": lines, "vat": f"{p.vat or 0:.3f}", "gross": f"{p.amount - (p.vat or 0):.3f}", "net": f"{p.amount:.3f}", "reversed": reversed_}
     rows, vat = {}, Decimal(0)
@@ -68,7 +69,7 @@ def receipt(no: str, t: str, s: Session = Depends(get_db)):
             r["from"], r["to"] = min(r["from"], period.start_date), max(r["to"], period.end_date)
             r["months"] += 1
     items = [{**r, "amount": f"{r['amount']:.3f}", "total": f"{r['amount'] * r['months']:.3f}"} for r in rows.values()]
-    return {"kind": p.kind, "receipt_no": p.receipt_no, "date": p.paid_on, "method": p.method, "by": p.created_by,
+    return {"kind": p.kind, "receipt_no": p.receipt_no, "date": p.paid_on, "method": p.method, "method_text": words(p), "by": p.created_by,
             "name": member.name if member else p.payer_name, "member_number": member.member_number if member else "",
             "old_member_number": (member.old_member_number if member else None) or "",
             "items": items, "vat": f"{vat:.3f}", "gross": f"{p.amount - vat:.3f}", "net": f"{p.amount:.3f}",
@@ -90,29 +91,6 @@ def link(no: str, user: m.User = Depends(require_any("members.view", "desks.rece
     return {"url": f"/static/receipt.html#no={no}&t={token(no)}"}
 
 
-@router.get("/collection")
-def collection(day: date | None = None, user: m.User = Depends(require_any("payments.receive", "reports.view")), s: Session = Depends(get_db)):
-    day = day or today()
-    rows, methods, staff, desks = [], {}, {}, {}
-    names = dict(s.execute(select(m.Desk.id, m.Desk.name)).all())
-    for p, name in s.execute(select(m.Payment, m.Member.name).outerjoin(m.Member, m.Member.id == m.Payment.member_id).where(m.Payment.paid_on == day).order_by(m.Payment.id)):
-        if p.kind == "desk":  # desk money reaches the office only when the desk settles
-            desks[names[p.desk_id]] = desks.get(names[p.desk_id], Decimal(0)) + p.amount
-            continue
-        rows.append({"receipt_no": p.receipt_no, "name": p.payer_name or name, "about": p.about or "Subscription", "method": p.method, "amount": f"{p.amount:.3f}", "by": p.created_by})
-        methods[p.method] = methods.get(p.method, 0) + p.amount
-        staff[p.created_by] = staff.get(p.created_by, 0) + p.amount
-    settled = {}
-    for x in s.scalars(select(m.Settlement).where(m.Settlement.day == day)):
-        settled[names[x.desk_id]] = settled.get(names[x.desk_id], Decimal(0)) + x.total
-    out = {}
-    for method, total in s.execute(select(m.Voucher.method, func.sum(m.Voucher.amount)).where(m.Voucher.paid_on == day, m.Voucher.cancelled.is_(False)).group_by(m.Voucher.method)):
-        out[method] = total
-    show = lambda d: {k: f"{v:.3f}" for k, v in d.items()}
-    return {"day": day, "rows": rows, "methods": show(methods), "staff": show(staff), "total": f"{sum(methods.values(), Decimal(0)):.3f}",
-            "desks": show(desks), "settled": show(settled), "paid_out": show(out)}
-
-
 class Reason(BaseModel):
     reason: str = Field(min_length=3, max_length=300)
 
@@ -125,3 +103,45 @@ def reverse(no: str, body: Reason, user: m.User = Depends(require("payments.reve
         raise HTTPException(409, str(e))
     s.commit()
     return {"receipt_no": rev.receipt_no}
+
+
+class Change(BaseModel):
+    parts: list[Part] | None = Field(None, max_length=6)
+    ledger_id: int | None = None
+    reference: str | None = Field(None, max_length=100)
+
+
+@router.get("/receipts/{no}/how")
+def how(no: str, user: m.User = Depends(require_any("payments.receive", "desks.receive", "billing.view")), s: Session = Depends(get_db)):
+    """What can still be changed on a receipt, and what a new receipt would start with."""
+    p = _payment(s, no)
+    member = s.get(m.Member, p.member_id) if p.member_id else None
+    bills = s.execute(select(m.BillAllocation.bill_id).where(m.BillAllocation.payment_id == p.id)).scalars().all()
+    returned = p.reverses_id is not None or s.scalar(select(m.Payment.id).where(m.Payment.reverses_id == p.id)) is not None
+    return {"receipt_no": no, "kind": p.kind, "name": p.payer_name or (member.name if member else ""), "member_number": member.member_number if member else None, "party_id": p.party_id,
+            "about": p.about, "amount": f"{p.amount:.3f}", "vat_percent": 10 if p.vat else 0, "ledger_id": p.ledger_id, "reference": p.reference, "bills": bills, "returned": returned, "settled": p.settlement_id is not None,
+            "parts": [{"method": k, "amount": f"{v:.3f}", "account_id": a} for k, v, a in parts_of(p)]}
+
+
+@router.put("/receipts/{no}/how")
+def change(no: str, body: Change, user: m.User = Depends(require("payments.reverse")), s: Session = Depends(get_db)):
+    """The ledger and the way it was paid may be corrected. For anything else the receipt is returned and a new one is made."""
+    p = s.scalar(select(m.Payment).where(m.Payment.receipt_no == no).with_for_update())
+    if p is None:
+        raise HTTPException(404, "Receipt not found")
+    if p.reverses_id or s.scalar(select(m.Payment.id).where(m.Payment.reverses_id == p.id)):
+        raise HTTPException(409, "This receipt is returned")
+    if p.settlement_id:
+        raise HTTPException(409, "This desk money is already settled with the office. Return the receipt instead.")
+    before = {"paid": words(p), "ledger_id": p.ledger_id, "reference": p.reference}
+    if body.parts:
+        for k, v in read(s, body.parts, None, p.amount).items():
+            setattr(p, k, v)
+    if p.kind == "general" and body.ledger_id:
+        for b in s.scalars(select(m.Bill).join(m.BillAllocation, m.BillAllocation.bill_id == m.Bill.id).where(m.BillAllocation.payment_id == p.id)):
+            b.ledger_id = check(s, body.ledger_id)  # the receipt follows its invoice
+        p.ledger_id = check(s, body.ledger_id)
+    p.reference = body.reference or None
+    audit(s, user.username, "payment", p.id, "change", before=before, after={"paid": words(p), "ledger_id": p.ledger_id, "reference": p.reference})
+    s.commit()
+    return {"ok": True}

@@ -1,4 +1,4 @@
-"""Sponsor offers, the member's privilege card, and the check page for providers (sponsors)."""
+"""Privilege offers, the member's privilege card, and the check page for providers (sponsors)."""
 import base64
 import binascii
 import secrets
@@ -168,7 +168,7 @@ def provider_link(party_id: int, new: bool = False, user: m.User = Depends(requi
 # ---- the member's card ---------------------------------------------------
 def valid_person(s: Session, member: m.Member | None, family: m.FamilyMember | None) -> bool:
     """Offers need a paid membership. A manual allow at the gate does not count here."""
-    if member is None or member.status != "active" or family and (family.member_id != member.id or not card_allowed(family)[0]):
+    if member is None or member.status != "active" or family and (family.member_id != member.id or not card_allowed(s, family)[0]):
         return False
     paid = paid_dates(s, member.id).get(member.id)
     return bool(paid and today() <= paid + timedelta(days=grace_days(s)))

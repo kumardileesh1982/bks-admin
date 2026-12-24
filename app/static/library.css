@@ -40,6 +40,9 @@ dialog.lib{border:0;border-radius:14px;padding:22px;background:#fff;color:var(--
 @media(max-width:900px){.lib .two{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){.rc dl{grid-template-columns:auto 1fr}.lib .who{grid-template-columns:minmax(0,1fr)}.lib .ph{width:84px;height:94px;font-size:28px;grid-row:auto;order:-1}.lib .add{flex-wrap:wrap}.lib .add .cb{flex-basis:100%}.lib .sp{margin-left:0}
 .lib .stack thead{display:none}.lib .stack tr{display:block;padding-block:10px;border-bottom:1px solid var(--line)}.lib .stack td{display:flow-root;border:0;padding:3px 0 3px 8em;font-size:16px}.lib .stack td::before{content:attr(data-l);float:left;width:7.5em;margin-left:-8em;color:var(--mute);font-size:14px}}
+.lib .split{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}.lib .split select,.lib .split input{width:auto;flex:1;min-width:120px}
+.lib .deskline{display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}.lib .deskline:last-child{border:0}
+.lib .lnk{min-height:0;border:0;background:none;padding:0;font-weight:400;color:var(--brand)}
 /* second screen */
 body.screen{min-height:100vh;display:grid;place-items:center;align-content:center;padding:3vmin;background:#143F3B;color:#fff;text-align:center;gap:2vmin}
 .screen h2{font-size:clamp(30px,5vw,68px);margin:0;line-height:1.1}.screen p{font-size:clamp(18px,2vw,28px);margin:0;color:#D7E8E5}
@@ -47,3 +50,4 @@ body.screen{min-height:100vh;display:grid;place-items:center;align-content:cente
 .screen button{border:1px solid #9AD8CD;border-radius:8px;background:none;color:#D7E8E5;padding:12px 18px;font:inherit;cursor:pointer}
 @media print{body:has(dialog.rd[open])>*{display:none!important}body>dialog.rd[open]{display:block!important;position:static;width:auto;max-width:none;max-height:none;padding:0;margin:0;overflow:visible}dialog.rd>*:not(.rc){display:none!important}
 .rc{border:0;padding:0;margin:0;font-size:11pt}.rc h3{font-size:16pt}.rc td{font-size:11pt;padding:5px 8px 5px 0}.rc dl{grid-template-columns:auto 1fr auto 1fr}}
+#ml:empty{display:none}

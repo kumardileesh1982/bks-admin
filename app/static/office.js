@@ -31,17 +31,18 @@ export async function duesView(code = '') {
     <section class="card"><div class="fields"><label class="f">Not paid up to<input id="dd" type="date"></label>
       ${only ? '' : `<label class="f">Subscription<select id="dc"><option value="">All</option>${types.map(t => `<option value="${esc(t.code)}" ${t.code === code ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
       <label class="f">Members<select id="di"><option value="">Active only</option><option value="true">Also on hold and left</option></select></label>`}
-      <label class="f">Search in the list<input id="dq" placeholder="Name, number or mobile"></label><button class="btn" id="dx">Excel</button></div></section>
-    <section class="card"><div id="dl" class="scroll">Working out the dues...</div></section>
-    ${only || code === 'badminton' ? '<section class="card"><h2>All players</h2><div id="pl" class="scroll"></div></section>' : ''}`);
-  const query = () => new URLSearchParams(Object.entries({day: jf('dd'), code: $('dc') ? $('dc').value : '', inactive: $('di') ? $('di').value : ''}).filter(([, v]) => v));
+      <label class="f">Months due, at least<select id="dm">${['', 1, 2, 3, 6, 12].map(n => `<option value="${n}">${n || 'Any'}</option>`).join('')}</select></label>
+      <label class="f">Name, member number or mobile<input id="dq" type="search"></label></div><div class="tabs" style="margin-top:14px"><button class="btn p" id="ds">Search</button><button class="btn" id="dx">Excel of the full list</button><span class="mu">Type a word or choose the subscription or months, then press Search.</span></div></section>
+    <section class="card" id="dl" hidden></section>
+    ${only || code === 'badminton' ? '<section class="card"><h2>All players</h2><button class="btn" id="pb">Show the players</button><div id="pl" class="scroll"></div></section>' : ''}`);
+  const query = () => new URLSearchParams(Object.entries({day: jf('dd'), code: $('dc') ? $('dc').value : '', inactive: $('di') ? $('di').value : '', months: jf('dm'), q: jf('dq')}).filter(([, v]) => v));
   let r;
   const paint = () => {
-    const q = jf('dq').toLowerCase();
-    const rows = r.rows.filter(x => [x.name, x.member_number, x.old_member_number, x.mobile].some(v => String(v || '').toLowerCase().includes(q)));
+    const rows = r.rows;
+    $('dl').hidden = false;
     $('dl').innerHTML = `<p><b>${r.people} people, ${bd(r.total)}</b> <span class="mu">to ${date(r.day)}, with VAT</span></p>${rows.length ? `<table><thead><tr><th>Member</th><th>Mobile</th><th>Subscription</th><th>Paid up to</th><th class="n">Months</th><th class="n">Due</th></tr></thead><tbody>
-      ${rows.slice(0, 300).map(x => `<tr><td>${can('members.view') ? `<a href="#/member/${encodeURIComponent(x.member_number)}"><b>${esc(x.name)}</b></a>` : `<b>${esc(x.name)}</b>`}<div class="mu">${esc(x.member_number)}${x.status === 'active' ? '' : ' · ' + words(x.status)}</div></td>
-      <td>${esc(x.mobile || '-')}</td><td>${esc(x.subscription)}</td><td>${date(x.paid_up_to)}</td><td class="n">${x.months}</td><td class="n">${bd(x.due)}</td></tr>`).join('')}</tbody></table>${rows.length > 300 ? `<p class="mu">Showing 300 of ${rows.length}. Use Excel for the full list.</p>` : ''}` : '<p class="mu">Nobody owes anything for this choice.</p>'}`;
+      ${rows.map(x => `<tr><td>${can('members.view') ? `<a href="#/member/${encodeURIComponent(x.member_number)}"><b>${esc(x.name)}</b></a>` : `<b>${esc(x.name)}</b>`}<div class="mu">${esc(x.member_number)}${x.status === 'active' ? '' : ' · ' + words(x.status)}</div></td>
+      <td>${esc(x.mobile || '-')}</td><td>${esc(x.subscription)}</td><td>${date(x.paid_up_to)}</td><td class="n">${x.months}</td><td class="n">${bd(x.due)}</td></tr>`).join('')}</tbody></table>${r.total_rows > rows.length ? `<p class="mu">Showing ${rows.length} of ${r.total_rows}. Use Excel for the full list.</p>` : ''}` : '<p class="mu">Nobody owes anything for this choice.</p>'}`;
   };
   const load = async () => {
     r = await api('/reports/dues?' + query());
@@ -49,14 +50,20 @@ export async function duesView(code = '') {
     if (!jf('dd')) $('dd').value = r.day;
     paint();
   };
-  ['dd', 'dc', 'di'].forEach(id => { if ($(id)) $(id).onchange = () => load().catch(e => showError($('xe'), e)); });
-  $('dq').oninput = paint;
+  const run = () => act(async () => {
+    $('xe').innerHTML = '';
+    if (jf('dq').length < 2 && !($('dc') && $('dc').value) && !jf('dm')) throw new Error('Type at least two letters or numbers, or choose the subscription or months, then press Search');
+    $('ds').disabled = true;
+    try { await load(); } finally { if ($('ds')) $('ds').disabled = false; }
+  }, async () => {});
+  $('ds').onclick = run;
+  $('dq').onkeydown = e => { if (e.key === 'Enter') run(); };
   $('dx').onclick = () => act(() => download('/reports/dues.xlsx?' + query(), 'dues.xlsx'), async () => {});
-  await load();
-  if ($('pl')) {
+  if ($('pb')) $('pb').onclick = () => act(async () => {
     const players = await api('/badminton/players');
     if ($('pl')) $('pl').innerHTML = players.length ? `<table><thead><tr><th>Player</th><th>Member</th><th>Mobile</th><th>Paid up to</th></tr></thead><tbody>${players.map(p => `<tr><td><b>${esc(p.player)}</b></td><td>${esc(p.member_number)}${p.status === 'active' ? '' : ' · ' + words(p.status)}</td><td>${esc(p.mobile || '-')}</td><td>${date(p.paid_up_to)}</td></tr>`).join('')}</tbody></table>` : '<div class="mu">No players yet.</div>';
-  }
+    $('pb').hidden = true;
+  }, async () => {});
 }
 
 /* ---------- waive off ---------- */

@@ -1,5 +1,6 @@
 """Member search, profile and payments for the staff screens."""
 from datetime import date, datetime
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
@@ -11,11 +12,11 @@ from sqlalchemy.orm import Session
 from . import models as m
 from .auth import require
 from .deps import get_db
+from .pay import METHODS, Part, read, words  # noqa: F401
 from .services import (BillingError, DuplicatePayment, apply_expired_holds, balance, next_receipt_no, outstanding, paid_up_to,
                        preview_payment, receive_payment, unpaid_periods)
 
 router = APIRouter()
-METHODS = {"cash", "card", "benefitpay", "bank"}
 
 
 def today() -> date:
@@ -87,22 +88,22 @@ def payment_preview(member_number: str, months: int = 1, codes: str = "", _: m.U
 class PaymentIn(BaseModel):
     months: int = Field(ge=1, le=60)
     codes: list[str]
-    method: str
+    method: str | None = None
+    parts: list[Part] | None = Field(None, max_length=6)  # one or more methods; more than one is a split payment
     force: bool = False
 
 
 @router.post("/members/{member_number}/payments", status_code=201)
 def pay(member_number: str, body: PaymentIn, request: Request, tasks: BackgroundTasks, user: m.User = Depends(require("payments.receive")), s: Session = Depends(get_db)):
     from .api_messages import after_payment  # here, because messages need this module
-    if body.method not in METHODS:
-        raise HTTPException(422, "Unknown payment method")
     member = get_member(s, member_number)
     # One payment at a time for a member: a double click or two desks cannot pay the same months twice.
     s.execute(select(m.Member.id).where(m.Member.id == member.id).with_for_update())
     day = today()
     try:
         amount = preview_payment(s, member, body.months, body.codes)["amount_due"]
-        payment = receive_payment(s, member, amount, body.method, day, next_receipt_no(s, day), user.username,
+        how = read(s, body.parts, body.method, Decimal(amount))
+        payment = receive_payment(s, member, amount, how["method"], day, next_receipt_no(s, day), user.username, split=how["split"], account_id=how["account_id"],
                                   months=body.months, codes=body.codes, force=body.force)
     except DuplicatePayment as e:
         s.rollback()
@@ -115,5 +116,5 @@ def pay(member_number: str, body: PaymentIn, request: Request, tasks: Background
         raise HTTPException(503, "Another payment was saved at the same moment. Nothing was saved here. Please press again.")
     s.commit()
     emailed = after_payment(s, payment, request, tasks, user.username)
-    return {"emailed": emailed, "receipt_no": payment.receipt_no, "amount": str(payment.amount), "method": payment.method, "paid_on": day,
+    return {"emailed": emailed, "receipt_no": payment.receipt_no, "amount": str(payment.amount), "method": words(payment), "paid_on": day,
             "paid_up_to": {x.key: paid_up_to(x) for x in member.subscriptions}}

@@ -1,4 +1,4 @@
-/* Sponsor offers: set up, limits, posters and the provider's check page. */
+/* Privilege offers: set up, limits, posters and the provider's check page. */
 import { api, can, esc, shell } from './app.js';
 import { payerForm } from './finance.js';
 import { openDialog } from './library.js';
@@ -12,7 +12,7 @@ export async function offersView(tab = 'offers') {
   if (!['offers', 'providers'].includes(tab)) tab = 'offers';
   const [list, types, sponsors] = await Promise.all([api('/offers'), can('members.view') ? api('/settings/subscriptions') : [], api('/parties')]);
   const manage = can('offers.manage');
-  shell(`<div class="lib"><h1>Sponsor offers</h1>${tabs('offers', [['offers', 'Offers'], ['providers', 'Provider check page']], tab)}<div id="ox"></div><div id="v"></div></div>`);
+  shell(`<div class="lib"><h1>Privilege offers</h1>${tabs('offers', [['offers', 'Offers'], ['providers', 'Provider check page']], tab)}<div id="ox"></div><div id="v"></div></div>`);
   if (tab === 'providers') return providers(list, sponsors, manage);
   $('v').innerHTML = `${steps('How it works', ['Add the offer: the sponsor, what the member gets, the dates and the limit.', 'If the provider must check the member, send the provider their private page from <b>Provider check page</b>.', 'The member opens the privilege card on their phone. It shows a QR and a 6-digit number that change every minute.', 'The provider scans the QR or types the number. The page says only valid or not valid, and which offer applies. It never shows a name.'])}
     ${manage ? '<div class="lbar"><button class="p" id="on">Add offer</button></div>' : ''}<div class="offers">${list.map(o => `<section class="card" style="margin:0">${o.poster ? `<img src="/public/pictures/offer/${o.id}" alt="Poster" loading="lazy">` : ''}<div class="lbar" style="margin:0 0 6px"><span class="tag ${STATE[o.state][1]}">${STATE[o.state][0]}</span><span class="mu">${KIND[o.kind]}</span></div>

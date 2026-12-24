@@ -20,11 +20,11 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import models as m
-from .access_rules import CARD_MAX, clean_plate, everyone, gate_list, grace_days
+from .access_rules import CARD_MAX, MODES, clean_plate, everyone, gate_list, grace_days, registered
 from .api_family import new_code
 from .api_photos import data_url
 from .api_members import get_member, today
-from .auth import require
+from .auth import require, require_any
 from .deps import get_db
 from .services import apply_expired_holds, audit
 
@@ -52,17 +52,17 @@ def _device(d: m.AccessDevice) -> dict:
     now = int(time.time())
     return {"id": d.id, "name": d.name, "kind": d.kind, "host": d.host, "door_no": d.door_no, "direction": d.direction, "practice": d.practice,
             "online": d.practice or bool(d.last_seen and now - d.last_seen < ONLINE_SECONDS and not d.last_error),
-            "last_seen": d.last_seen, "error": d.last_error, "synced": d.synced}
+            "last_seen": d.last_seen, "error": d.last_error, "synced": d.synced, "mode": d.mode, "event_id": d.event_id}
 
 
 @router.get("/access")
-def overview(user: m.User = Depends(require("access.view")), s: Session = Depends(get_db)):
+def overview(totals: bool = False, user: m.User = Depends(require("access.view")), s: Session = Depends(get_db)):
     apply_expired_holds(s, today())
     s.commit()
-    people = everyone(s, today())
+    people = everyone(s, today()) if totals else []  # reading everyone is only for the Totals button
     count = lambda rows: {"allowed": sum(p["verdict"].allowed for p in rows), "blocked": sum(not p["verdict"].allowed for p in rows)}
     seen = s.get(m.Setting, "gateway_seen")
-    return {"grace_days": grace_days(s), "members": count([p for p in people if p["relation"] == "member"]),
+    return {"totals": totals, "grace_days": grace_days(s), "members": count([p for p in people if p["relation"] == "member"]),
             "family": count([p for p in people if p["relation"] != "member"]), "manual": sum(p["verdict"].manual for p in people),
             "vehicles": len({x for p in people for x in p["plates"]}),
             "cards_to_prepare": sum(1 for p in people if p["status"] == "active" and (not p["code"] or len(p["code"]) > CARD_MAX)),
@@ -74,8 +74,16 @@ def overview(user: m.User = Depends(require("access.view")), s: Session = Depend
 def people(q: str = "", state: Literal["all", "allowed", "blocked", "manual"] = "all", vehicles: bool = False,
            user: m.User = Depends(require("access.view")), s: Session = Depends(get_db)):
     q, plate = q.strip().lower(), clean_plate(q)
+    if len(q) < 2 and state != "manual" and not vehicles:
+        raise HTTPException(422, "Type at least two letters or numbers")
+    only = None
+    if state == "manual":
+        only = [*s.scalars(select(m.AccessOverride.member_id)), *s.scalars(select(m.FamilyMember.member_id).join(m.FamilyOverride, m.FamilyOverride.family_id == m.FamilyMember.id))]
+    elif len(q) >= 2 and not vehicles:
+        only = s.scalars(select(m.Member.id).where(or_(m.Member.name.ilike(f"%{q}%"), m.Member.member_number.like(f"{q}%"), m.Member.id.in_(select(m.FamilyMember.member_id).where(m.FamilyMember.name.ilike(f"%{q}%")))))
+                         .order_by(m.Member.name).limit(200)).all()
     rows = []
-    for p in everyone(s, today()):
+    for p in everyone(s, today(), only=only):
         v = p["verdict"]
         if vehicles and not p["plates"] or state == "manual" and not v.manual or state in ("allowed", "blocked") and v.allowed != (state == "allowed"):
             continue
@@ -203,6 +211,58 @@ class Code(BaseModel):
     code: str = Field(min_length=1, max_length=60)
     device_id: int | None = None
     test: bool = False
+    event_id: int | None = None  # the guard checks for one event
+
+
+def _screen_mode(s: Session) -> tuple[str, int | None]:
+    """The entry mode of the main entrance, for the gate check page."""
+    row = s.get(m.Setting, "gate_mode")
+    mode, _, event = (row.value if row else "guests_members").partition(":")
+    return mode, int(event) if event else None
+
+
+def _events_now(s: Session, days: int = 0) -> list[dict]:
+    q = select(m.Event).where(m.Event.cancelled.is_(False), m.Event.end_day >= today(), m.Event.day <= today() + timedelta(days=days)).order_by(m.Event.day, m.Event.starts)
+    return [{"id": e.id, "name": e.name, "day": e.day, "end_day": e.end_day, "starts": e.starts, "ends": e.ends, "entry": e.entry, "mode_name": MODES.get(e.entry, "Open to everyone")} for e in s.scalars(q)]
+
+
+@router.get("/access/modes")
+def modes(user: m.User = Depends(require_any("access.view", "access.check")), s: Session = Depends(get_db)):
+    mode, event_id = _screen_mode(s)
+    return {"modes": [{"code": k, "name": v} for k, v in MODES.items()], "screen": {"mode": mode, "event_id": event_id}, "events": _events_now(s), "coming": _events_now(s, 60)}
+
+
+class Mode(BaseModel):
+    mode: Literal["members", "guests_members", "guests", "reg_members"]
+    event_id: int | None = None
+    device_id: int | None = None  # empty: the gate check page
+
+
+@router.put("/access/mode")
+def set_mode(body: Mode, user: m.User = Depends(require("access.manage")), s: Session = Depends(get_db)):
+    if body.event_id and s.get(m.Event, body.event_id) is None:
+        raise HTTPException(404, "Event not found")
+    if body.device_id:
+        d = _get_device(s, body.device_id)
+        d.mode, d.event_id = body.mode, body.event_id
+    else:
+        s.merge(m.Setting(key="gate_mode", value=body.mode + (f":{body.event_id}" if body.event_id else "")))
+    audit(s, user.username, "access_device", body.device_id or 0, "mode", after=body.model_dump())
+    s.commit()
+    return {"ok": True}
+
+
+def _by_mode(s: Session, mode: str, event_id: int | None, member_id: int | None, p: m.EventPass | None) -> str | None:
+    """Why the entry mode stops this person, or nothing when it does not."""
+    if mode == "open" or mode == "guests_members" and not (p and event_id and p.event_id != event_id):
+        return None
+    if p and event_id and p.event_id != event_id:
+        return "Pass is for another event"
+    if p:
+        return "Members only" if mode == "members" else "Registered members only" if mode == "reg_members" and not p.member_id else None
+    if mode == "members" or any(x.member_id == member_id for x, _ in registered(s, today(), event_id)):
+        return None
+    return "Not registered for this event"
 
 
 def _use_pass(p: m.EventPass, event: m.Event, test: bool) -> tuple[bool, str]:
@@ -210,7 +270,7 @@ def _use_pass(p: m.EventPass, event: m.Event, test: bool) -> tuple[bool, str]:
         return False, "Pass cancelled"
     if event.cancelled:
         return False, "Event cancelled"
-    if event.day != today():
+    if not event.day <= today() <= event.end_day:
         return False, "Pass is for another date"
     if p.used and not event.reentry:
         return False, "Pass already used"
@@ -223,6 +283,13 @@ def _use_pass(p: m.EventPass, event: m.Event, test: bool) -> tuple[bool, str]:
 def check(body: Code, user: m.User = Depends(require("access.check")), s: Session = Depends(get_db)):
     device = s.get(m.AccessDevice, body.device_id) if body.device_id else None
     code, plate = body.code.strip(), clean_plate(body.code)
+    if device:
+        mode, event_id = device.mode, device.event_id
+    elif body.event_id:
+        event = s.get(m.Event, body.event_id)
+        mode, event_id = (event.entry, event.id) if event else ("guests_members", None)
+    else:
+        mode, event_id = _screen_mode(s)
     apply_expired_holds(s, today())
     who, ok, reason, photo, member_id, until = "Unknown", False, "QR or number plate not known", None, None, None
     is_plate = False
@@ -239,8 +306,12 @@ def check(body: Code, user: m.User = Depends(require("access.check")), s: Sessio
             v = row["verdict"]
             who = f"{row['member_number']} {row['name']}" if card_ else f"{row['name']} ({row['relation']} of {row['member_number']})"
             ok, reason, until = v.allowed, v.reason, v.until
+            stop = ok and _by_mode(s, mode, event_id, member_id, None)
+            if stop:
+                ok, reason, until = False, stop, None
     elif p:
-        who, (ok, reason) = p.name, _use_pass(p, s.get(m.Event, p.event_id), body.test)
+        stop = _by_mode(s, mode, event_id, None, p)
+        who, (ok, reason) = p.name, (False, stop) if stop else _use_pass(p, s.get(m.Event, p.event_id), body.test)
     elif plate:
         owners = [x for x in everyone(s, today()) if plate in x["plates"]]
         if owners:
@@ -249,6 +320,9 @@ def check(body: Code, user: m.User = Depends(require("access.check")), s: Sessio
             member_id, who = best["member_id"], f"{best['member_number']} {best['name']}"
             ok, reason, until = best["verdict"].allowed, best["verdict"].reason, best["verdict"].until
             photo = data_url(s, member_id, "member")
+            stop = ok and _by_mode(s, mode, event_id, member_id, None)
+            if stop:
+                ok, reason, until = False, stop, None
         elif device and device.kind == "anpr":
             is_plate = True
     s.add(m.AccessLog(who=who[:200], allowed=ok, reason=reason[:100], source="test" if body.test else "screen", member_id=member_id,
@@ -431,11 +505,16 @@ def gateway(request: Request, s: Session = Depends(get_db)) -> Session:
 @router.get("/gateway/plan")
 def plan(s: Session = Depends(gateway)):
     apply_expired_holds(s, today())
-    people_, plates = gate_list(s, today())
-    devices = [{"id": d.id, "name": d.name, "kind": d.kind, "host": d.host, "door_no": d.door_no, "direction": d.direction}
-               for d in s.scalars(select(m.AccessDevice).where(m.AccessDevice.active, m.AccessDevice.practice.is_(False)))]
+    rows, day, held, devices, people_ = everyone(s, today()), today(), {}, [], {}
+    for d in s.scalars(select(m.AccessDevice).where(m.AccessDevice.active, m.AccessDevice.practice.is_(False)).order_by(m.AccessDevice.id)):
+        key = (d.mode, d.event_id)
+        if key not in held:
+            held[key] = gate_list(s, day, *key, rows=rows)
+        for p in held[key][0]:
+            people_.setdefault((p["id"], p["end"]), {**p, "devices": []})["devices"].append(d.id)
+        devices.append({"id": d.id, "name": d.name, "kind": d.kind, "host": d.host, "door_no": d.door_no, "direction": d.direction, **({"plates": held[key][1]} if d.kind == "anpr" else {})})
     s.commit()
-    return {"day": today(), "devices": devices, "people": people_, "plates": plates}
+    return {"day": day, "devices": devices, "people": list(people_.values()), "plates": {}}
 
 
 @router.get("/gateway/commands")
