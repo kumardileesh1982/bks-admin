@@ -124,8 +124,8 @@ def test_event_booking_overlap_and_cancel(site):
 def test_member_page_shows_events_bills_and_people(site):
     client, Session, h, card = site
     import time
-    client.post("/events", json={"name": "Onam", "day": str(today()), "public": True}, headers=h["sec"])
-    client.post("/events", json={"name": "Private", "day": str(today())}, headers=h["sec"])
+    client.post("/events", json={"name": "Onam", "venue": "DJ Hall", "starts": "10:00", "ends": "11:00", "day": str(today()), "public": True}, headers=h["sec"])
+    client.post("/events", json={"name": "Private", "venue": "DJ Hall", "starts": "12:00", "ends": "13:00", "day": str(today())}, headers=h["sec"])
     client.post("/bills", json={"member_number": "1", "invoice_type": "Member contribution", "due_date": str(today()), "lines": [{"text": "Flood relief", "rate": "5", "vat_percent": 0}]}, headers=h["sec"])
     body = f"1.{int(time.time()) + SESSION_SECONDS}"
     me = client.get("/member-app/me", headers={"Authorization": f"Bearer {body}.{_hash(body)}"}).json()

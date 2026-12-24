@@ -10,7 +10,7 @@ def test_member_login(env, monkeypatch):
         seed_defaults(s)
         s.commit()
     sent = []
-    monkeypatch.setattr(api_me, "send_mail", lambda to, code: sent.append(code))
+    monkeypatch.setattr(api_me, "send_mail", lambda to, subject, text: sent.append(text.split("code is ")[1][:6]))
     h = headers(client, "boss")
     client.post("/members", json={"name": "A", "cpr": "000000001", "email": "A@b.com", "mobile": "1", "whatsapp": "1"}, headers=h)
     assert client.post("/member-app/request", json={"email": "no@b.com"}).status_code == 200 and not sent

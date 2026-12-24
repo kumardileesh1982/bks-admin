@@ -82,7 +82,9 @@ def test_recurring_signboard_shows_outstanding_without_an_invoice(office):
     oldest = min(rows, key=lambda r: r["period_from"])
     number = call("acc", "POST", f"/bills/{oldest['id']}/invoice").json()["number"]
     assert number and call("acc", "POST", f"/bills/{oldest['id']}/invoice").json()["number"] == number
-    r = call("clerk", "POST", "/receipts", party_id=p, method="cash", bills=[{"id": z["id"], "amount": z["balance"]} for z in rows[:2]])  # one paid without any invoice
+    for z in rows[:2]:
+        call("acc", "POST", f"/bills/{z['id']}/invoice")
+    r = call("clerk", "POST", "/receipts", party_id=p, method="cash", bills=[{"id": z["id"], "amount": z["balance"]} for z in rows[:2]])
     assert r.status_code == 201
     assert call("acc", "GET", "/contracts").json()[0]["periods_due"] == x["periods_due"] - 2
     call("acc", "POST", f"/contracts/{x['id']}/end", last_day=str(today()), reason="board removed")
@@ -106,27 +108,26 @@ def test_general_receipt_voucher_and_day_total(office):
     assert call("clerk", "POST", "/vouchers", **v).status_code == 403
     a = call("acc", "POST", "/vouchers", **v).json()
     assert a["number"].startswith("PV-") and call("acc", "POST", "/vouchers", **v).status_code == 409
-    day = call("clerk", "GET", "/collection").json()
-    assert day["total"] == "16.000" and day["paid_out"] == {"cash": "4.500"} and day["rows"][0]["about"] == "Hall cleaning"
+    rows = call("clerk", "GET", "/receipts").json()
+    assert [(r["amount"], r["about"]) for r in rows] == [("5.000", "Donation"), ("11.000", "Hall cleaning")]
     call("acc", "POST", f"/vouchers/{call('acc', 'GET', '/vouchers').json()['rows'][0]['id']}/cancel", reason="not done")
-    assert call("clerk", "GET", "/collection").json()["paid_out"] == {}
+    assert call("acc", "GET", "/vouchers").json()["total"] == "0.000"
 
 
 def test_desk_collection_is_settled_once(office):
     client, Session, call = office
     d = next(x for x in call("desk", "GET", "/desks").json() if x["name"] == "Sadhya")
-    assert call("desk", "GET", "/collection").status_code == 403 and call("desk", "GET", "/members/10001").status_code == 403
+    assert call("desk", "GET", "/receipts").status_code == 403 and call("desk", "GET", "/members/10001").status_code == 403
     pay = lambda amount, method="cash": call("desk", "POST", f"/desks/{d['id']}/payments", service="Sadhya", name="Guest", amount=amount, method=method)
     no = pay("10").json()["receipt_no"]
     pay("5", "benefitpay")
     assert no.startswith("DSK-") and call("desk", "POST", f"/desks/{d['id']}/payments", service="Other", name="Guest", amount="1").status_code == 422
-    day = call("clerk", "GET", "/collection").json()
-    assert day["total"] == "0.000" and day["desks"] == {"Sadhya": "15.000"}
+    assert next(x for x in call("clerk", "GET", "/desks").json() if x["name"] == "Sadhya")["by_method"] == {"cash": "10.000", "benefitpay": "5.000"}
     assert call("desk", "POST", f"/desks/{d['id']}/settle", total="15").status_code == 403
     assert call("sec", "POST", f"/desks/{d['id']}/settle", total="10").status_code == 409
     assert call("sec", "POST", f"/desks/{d['id']}/settle", total="15").json()["payments"] == 2
     assert call("sec", "POST", f"/desks/{d['id']}/settle", total="0").status_code == 409
-    assert call("clerk", "GET", "/collection").json()["settled"] == {"Sadhya": "15.000"}
+    assert call("clerk", "GET", "/desks/settlements").json()[0]["total"] == "15.000"
     t = call("desk", "GET", f"/receipts/{no}/link").json()["url"].split("t=")[1]
     x = client.get(f"/public/receipts/{no}?t={t}").json()
     assert (x["kind"], x["name"], x["about"], x["net"]) == ("desk", "Guest", "Sadhya", "10.000")
@@ -136,7 +137,7 @@ def test_add_member_requires_what_the_admin_chose(office):
     client, Session, call = office
     basic = {"name": "New Person", "cpr": "900000001", "email": "n@example.com", "mobile": "39000001", "whatsapp": "39000001"}
     r = call("sec", "POST", "/members", **basic)
-    assert r.status_code == 422 and "Proposed by" in r.json()["detail"] and "Blood group" in r.json()["detail"]
+    assert r.status_code == 422 and "Proposed by" in r.json()["detail"] and "Blood group" not in r.json()["detail"]
     full = {**basic, "date_of_birth": "1980-01-01", "blood_group": "O+", "address_bahrain": "a", "address_india": "b", "emergency_bahrain": "c", "emergency_india": "d",
             "profession": "Medical", "company_name": "Sample Co", "proposed_by": "Asha Nair (10001)", "seconded_by": "Asha Nair (10001)"}
     assert "two different" in call("sec", "POST", "/members", **full).json()["detail"]
@@ -154,15 +155,15 @@ def test_add_member_requires_what_the_admin_chose(office):
 
 def test_associate_members_have_profiles_and_no_membership(office):
     client, Session, call = office
-    w = call("sec", "POST", "/members/10001/family", relation="spouse", name="Meera Nair", blood_group="B+", profession="Teaching", mobile="39111111").json()["id"]
-    call("sec", "POST", "/members/10001/family", relation="child", name="Arjun Nair", date_of_birth=str(today() - timedelta(days=3000)))
+    w = call("sec", "POST", "/members/10001/family", relation="spouse", in_bahrain=False, working=True, company_name="School", interests="Sports", name="Meera Nair", blood_group="B+", profession="Teaching", mobile="39111111").json()["id"]
+    call("sec", "POST", "/members/10001/family", relation="child", in_bahrain=False, school="Not at school yet", name="Arjun Nair", date_of_birth=str(today() - timedelta(days=3000)))
     url = "/members/10001/subscriptions"
     assert "cannot take" in call("sec", "POST", url, subscription="membership", start=str(today()), family_id=w).json()["detail"]
     assert call("sec", "POST", url, subscription="badminton", start=str(today()), family_id=w).status_code == 201
     p = call("sec", "GET", f"/family/{w}").json()
     assert p["subscriptions"][0]["name"] == "Badminton" and p["total_due"] == "3.300" and p["can_take"] == []
     assert call("boss", "PUT", "/settings/subscriptions/family", code="membership", on=True).status_code == 422
-    call("sec", "PUT", f"/family/{w}", name="Meera R Nair", blood_group="B+", company_name="Sample School")
+    call("sec", "PUT", f"/family/{w}", name="Meera R Nair", blood_group="B+", company_name="Sample School", in_bahrain=False, working=True, interests="Sports")
     find = lambda **k: call("sec", "POST", "/members/find", **k).json()
     assert find()["total"] == 3 and find(who="associate")["total"] == 2 and find(who="all")["total"] == 5
     r = find(who="spouse", subscription="badminton")["rows"][0]

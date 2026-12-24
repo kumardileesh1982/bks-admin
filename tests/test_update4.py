@@ -207,7 +207,7 @@ def test_hall_screen_shows_only_public_things(office):
     client.post("/notices", json={"title": "Office closed", "body": "Friday", "start_date": day, "end_date": day}, headers=h("osec"))
     client.post("/notices", json={"title": "Old", "start_date": "2020-01-01", "end_date": "2020-01-02"}, headers=h("osec"))
     with Session() as s:
-        s.add_all([m.Event(name="Open", day=today(), public=True, pass_limit=1, approve_all=False, reentry=False), m.Event(name="Private", day=today(), public=False, pass_limit=1, approve_all=False, reentry=False)])
+        s.add_all([m.Event(name="Open", day=today(), end_day=today(), public=True, pass_limit=1, approve_all=False, reentry=False), m.Event(name="Private", day=today(), end_day=today(), public=False, pass_limit=1, approve_all=False, reentry=False)])
         s.commit()
     r = client.get("/public/slides/" + key).json()
     assert [x["title"] for x in r["slides"]] == ["Open", "Office closed"]

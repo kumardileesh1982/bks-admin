@@ -5,7 +5,7 @@ import pytest
 from openpyxl import Workbook, load_workbook
 
 from app import models as m
-from app.access_rules import eighteenth
+from app.access_rules import birthday
 from app.api_members import today
 from app.reports import dues, paid_dates
 from app.services import add_subscription, balance, outstanding, paid_up_to, receive_payment, reverse_payment
@@ -77,7 +77,7 @@ def test_dashboard_follows_role_and_switches(office):
     client, Session, h = office
     person(Session, "1", 4, badminton=True)
     codes = lambda who: [c["code"] for c in client.get("/dashboard", headers=h(who)).json()]
-    assert set(codes("boss")) == {"collection", "dues", "badminton", "members", "waivers", "invoices", "problems", "desks", "events", "access", "library", "activity"}
+    assert set(codes("boss")) == {"dues", "badminton", "members", "waivers", "invoices", "problems", "desks", "events", "access", "library", "activity"}
     assert codes("shuttle") == ["badminton"] and codes("guard") == [] and codes("lib") == ["library", "activity"]
     client.put("/settings/dashboard", json={"role": "library", "off": ["activity"]}, headers=h("boss"))
     assert codes("lib") == ["library"]
@@ -129,9 +129,8 @@ def test_reversal_is_dated_the_day_it_is_made_and_can_be_paid_again(office):
         s.scalar(select(m.Payment)).paid_on = today() - timedelta(days=1)
         s.commit()
     client.post(f"/receipts/{no}/reverse", json={"reason": "wrong member"}, headers=h("tre"))
-    yesterday = client.get(f"/collection?day={today() - timedelta(days=1)}", headers=h("tre")).json()
-    assert yesterday["total"] == "2.750"
-    assert client.get("/collection", headers=h("tre")).json()["total"] == "-2.750"
+    rows = client.get("/receipts?kind=subscription", headers=h("tre")).json()
+    assert [(r["day"], r["amount"], r["returned"]) for r in rows] == [(str(today()), "-2.750", False), (str(today() - timedelta(days=1)), "2.750", True)]
     assert client.post("/members/1/payments", json=body, headers=h("tre")).status_code == 201
 
 
@@ -160,7 +159,7 @@ def test_gate_check_roles_family_and_plates(office):
     client, Session, h = office
     person(Session, "1", -2, name="Paid", extra={"vehicles": "12 34-5"})
     boss = h("boss")
-    client.post("/members/1/family", json={"relation": "child", "name": "Kid", "date_of_birth": str(today() - timedelta(days=3000))}, headers=boss)
+    client.post("/members/1/family", json={"relation": "child", "in_bahrain": False, "school": "Not at school yet", "name": "Kid", "date_of_birth": str(today() - timedelta(days=3000))}, headers=boss)
     client.post("/access/cards/prepare", headers=boss)
     with Session() as s:
         kid, card = s.scalar(select(m.FamilyMember)), s.scalar(select(m.MemberCard))
@@ -187,7 +186,7 @@ def test_gate_check_roles_family_and_plates(office):
 def test_a_test_scan_does_not_use_the_pass(office):
     client, Session, h = office
     b = h("boss")
-    e = client.post("/events", json={"name": "Onam", "day": str(today()), "pass_limit": 5, "approve_all": True}, headers=b).json()["id"]
+    e = client.post("/events", json={"name": "Onam", "venue": "DJ Hall", "starts": "00:00", "ends": "23:59", "day": str(today()), "pass_limit": 5, "approve_all": True}, headers=b).json()["id"]
     wb = Workbook()
     wb.active.append(["Submission Date", "First Name", "Last Name", "Phone Number", "Number of persons"])
     for row in (["x", "Asha", "Nair", "3900 0001", 2], ["x", "Biju", "K", "+973 39000002", 1], ["x", "Again", "", "39000001", 1], ["x", "Bad", "Row", "39000003", 99]):
@@ -203,6 +202,6 @@ def test_a_test_scan_does_not_use_the_pass(office):
     assert scan(test=True) and scan(test=True) and scan() and not scan()
 
 
-def test_child_turns_18():
-    assert eighteenth(date(2008, 2, 29)) == date(2026, 3, 1)
-    assert eighteenth(date(2008, 12, 23)) == date(2026, 12, 23)
+def test_birthday_of_a_child_born_on_29_february():
+    assert birthday(date(2008, 2, 29), 18) == date(2026, 3, 1)
+    assert birthday(date(2008, 12, 23), 18) == date(2026, 12, 23)

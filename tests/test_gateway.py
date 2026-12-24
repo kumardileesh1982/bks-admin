@@ -58,7 +58,7 @@ def test_doors_hold_only_people_who_may_enter(site):
     client, Session, h, door, cam, ids, restart = site
     ok = add_member(client, h, "Paid", "000000001")
     late = add_member(client, h, "Late", "000000002", paid=False)
-    client.post(f"/members/{ok}/family", json={"relation": "spouse", "name": "Wife"}, headers=h)
+    client.post(f"/members/{ok}/family", json={"relation": "spouse", "in_bahrain": False, "working": False, "interests": "Sports", "name": "Wife"}, headers=h)
     r = client.post("/access/cards/prepare", headers=h).json()
     assert r["made"] == 2
     g = restart()
@@ -161,7 +161,7 @@ def test_wrong_device_password_is_not_tried_again_and_again(site):
 
 def test_event_passes_go_to_the_door_for_their_day(site):
     client, Session, h, door, cam, ids, restart = site
-    e = client.post("/events", json={"name": "Onam", "day": str(today()), "pass_limit": 5, "approve_all": True}, headers=h).json()["id"]
+    e = client.post("/events", json={"name": "Onam", "venue": "DJ Hall", "starts": "00:00", "ends": "23:59", "day": str(today()), "pass_limit": 5, "approve_all": True}, headers=h).json()["id"]
     client.post(f"/events/{e}/registrations", json={"name": "Guest", "mobile": "97300000000", "persons": 2}, headers=h)
     client.post(f"/events/{e}/issue-all", headers=h)
     g = restart()

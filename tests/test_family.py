@@ -13,11 +13,11 @@ def test_family_cards(env):
     n = client.post("/members", json={"name": "A", "cpr": "000000001", "email": "a@b.c", "mobile": "1", "whatsapp": "1",
                                       "date_joined": str(today().replace(day=1))}, headers=h).json()["member_number"]
     url = f"/members/{n}/family"
-    child = {"relation": "child", "name": "Child", "date_of_birth": f"{today().year - 10}-01-01"}
+    child = {"relation": "child", "in_bahrain": False, "school": "Not at school yet", "name": "Child", "date_of_birth": f"{today().year - 10}-01-01"}
     assert client.post(url, json=child, headers=h).status_code == 201
-    old = {**child, "name": "Elder", "date_of_birth": f"{today().year - 20}-01-01"}
+    old = {**child, "name": "Elder", "date_of_birth": f"{today().year - 27}-01-01"}
     assert client.post(url, json=old, headers=h).status_code == 422
-    assert client.post(url, json={**old, "exception_reason": "approved"}, headers=h).status_code == 201
+    assert client.post(url, json={**old, "date_of_birth": f"{today().year - 24}-01-01"}, headers=h).status_code == 201
     link = client.get(f"/members/{n}/cards-link", headers=h).json()["url"].split("#")[1]
     cards = client.get(f"/public/cards?{link}").json()
     assert [c["relation"] for c in cards] == ["Member", "Child", "Child"]

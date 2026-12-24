@@ -22,6 +22,6 @@ def test_receipt_collection_reverse(env):
     assert [i["months"] for i in r["items"]] == [6, 6, 6]
     assert client.get(f"/public/receipts/{no}?t=bad").status_code == 404
     assert client.get(f"/public/receipts/{no}/qr?t={t}").status_code == 200
-    assert client.get("/collection", headers=h).json()["total"] == "16.500"
     assert client.post(f"/receipts/{no}/reverse", json={"reason": "wrong entry"}, headers=h).status_code == 200
-    assert client.get("/collection", headers=h).json()["total"] == "0.000"
+    rows = client.get("/receipts?kind=all", headers=h).json()
+    assert [r["amount"] for r in rows] == ["-16.500", "16.500"] and rows[1]["returned"]

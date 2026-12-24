@@ -16,7 +16,7 @@ def test_events_and_access(env):
     assert client.put("/access/grace", json={"days": 5}, headers=h).status_code == 200
     body = {"member_number": n, "allow": True, "until": str(today()), "reason": "test"}
     assert client.post("/access/override", json=body, headers=h).status_code == 200
-    e = client.post("/events", json={"name": "Onam", "day": str(today()), "pass_limit": 1, "approve_all": True}, headers=h).json()["id"]
+    e = client.post("/events", json={"name": "Onam", "venue": "DJ Hall", "starts": "00:00", "ends": "23:59", "day": str(today()), "pass_limit": 1, "approve_all": True}, headers=h).json()["id"]
     reg = {"name": "Guest", "mobile": "97300000000", "persons": 2}
     assert client.post(f"/events/{e}/registrations", json=reg, headers=h).status_code == 201
     assert client.post(f"/events/{e}/issue-all", headers=h).json()["issued"] == 1
