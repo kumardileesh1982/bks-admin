@@ -19,6 +19,7 @@ from .api_billing import router as billing_router
 from .api_desks import router as desks_router
 from .api_details import router as details_router
 from .api_events import router as events_router
+from .api_export import router as export_router
 from .api_family import router as family_router
 from .api_lending import router as lending_router
 from .api_library import router as library_router
@@ -100,6 +101,7 @@ app.include_router(office_router)
 app.include_router(library_router)
 app.include_router(lending_router)
 app.include_router(family_router)
+app.include_router(export_router)
 app.include_router(me_router)
 app.include_router(photos_router)
 

@@ -58,5 +58,14 @@ Set `TEST_DATABASE_URL` to an EMPTY, throw-away PostgreSQL database to test on P
 3. For all email (login codes, receipts, reminders) add `SMTP_USER` and `SMTP_PASSWORD`. With Gmail, the password is an app password.
 4. For SMS add `SMS_URL`, the provider's https address with `{to}` and `{text}` in it, and `SMS_KEY` if the address has `{key}`.
 
+## Uploads from Excel
+Import > **Download the Excel format** gives one file with a sheet for each upload and a guide (`app/upload_format.py`). The rules of each upload are in `app/api_import.py`. Old payments are for information only. Account receipts are real receipts and are counted.
+
+## People, wishes and WhatsApp
+- **Staff logins**: the admin ticks what each person can see and do (`app/permissions.py`). The ready lists only fill the ticks. A waive off is sent to a named approver.
+- **Wishes**: new members, birthdays and wedding days on a hall screen (`app/wishes.py`), off until the admin switches them on. Members marked "No wishes" are never shown.
+- **WhatsApp**: automatic messages go only through Meta's Cloud API (`app/whatsapp.py`). In Render add `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_ID`. The template names are set in Messages.
+- **Export**: Import and export > all data in one Excel file, and all photos in a zip (`app/api_export.py`).
+
 ## Before the real start
-Bulk import > **Start fresh, keep the members** clears test payments, settings, events and gates in the parts that are ticked. Members, family, photos, cards, subscriptions, paid-up-to dates, monthly fees, staff logins and books stay. It is switched off for ever by **Go live**.
+Import > **Start fresh, keep the members** clears test payments, settings, events and gates in the parts that are ticked. Members, family, photos, cards, subscriptions, paid-up-to dates, monthly fees, staff logins and books stay. It is switched off for ever by **Go live**.

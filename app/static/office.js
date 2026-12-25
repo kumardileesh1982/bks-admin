@@ -68,9 +68,10 @@ export async function duesView(code = '') {
 /* ---------- waive off ---------- */
 export async function waiveView(number) {
   const url = `/members/${encodeURIComponent(number)}`;
-  const w = await api(url + '/waivable');
+  const [w, A] = await Promise.all([api(url + '/waivable'), api('/waivers/approvers')]);
+  const people = list => `<option value="">Choose the name</option>${list.map(p => `<option value="${esc(p.username)}">${esc(p.name)}${p.title ? ` (${esc(words(p.title))})` : ''}</option>`).join('')}`;
   const charges = [...new Set(w.subscriptions.flatMap(s => s.periods.flatMap(p => p.charges.map(c => c.name))))];
-  shell(`<div><h1>Request waive off</h1><div class="mu">${esc(w.name)} · Member ${esc(number)}. Nothing changes until a senior officer approves. <a href="#/member/${encodeURIComponent(number)}">Back</a></div></div><div id="xe"></div>
+  shell(`<div><h1>Request waive off</h1><div class="mu">${esc(w.name)} · Member ${esc(number)}. Nothing changes until it is approved. <a href="#/member/${encodeURIComponent(number)}">Back</a></div></div><div id="xe"></div>
     <section class="card" style="max-width:640px"><label class="opt"><input type="radio" name="k" value="months" checked> <span><b>Waive months</b><div class="mu">The chosen months are cancelled. The dates stay the same.</div></span></label>
       <label class="opt"><input type="radio" name="k" value="charges"> <span><b>Waive only some charges</b><div class="mu">For example only the welfare fund. The rest of the month stays due.</div></span></label>
       <label class="opt"><input type="radio" name="k" value="restart"> <span><b>Restart from a date</b><div class="mu">All unpaid months before the date are cancelled, and a new month starts on the date.</div></span></label>
@@ -78,22 +79,24 @@ export async function waiveView(number) {
       <div id="kc" hidden><h2 style="margin-top:16px">Charges to waive</h2>${charges.map(c => `<label class="opt"><input type="checkbox" class="ch" value="${esc(c)}"> ${esc(c)}</label>`).join('')}</div>
       <div id="kr" class="fields" hidden><label class="f">Subscription<select id="ws">${w.subscriptions.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label><label class="f">Restart date<input id="wd" type="date"></label></div>
       <label class="f">Reason<input id="wr" maxlength="300"></label><label class="f">Committee decision (meeting date and item)<input id="wc" maxlength="200"></label>
+      <label class="f">Approval required from<select id="wa1">${people(A.people)}</select></label><label class="f" id="wa2l" hidden>Second approval, for more than ${A.large_months} months<select id="wa2">${people(A.people.filter(p => p.large))}</select></label>${A.people.length ? '' : '<div class="msg wa">Nobody can approve yet. The admin gives the permission "Approve waive offs" in Staff logins.</div>'}
       <button class="btn p" id="wb" style="margin-top:16px">Send for approval</button></section>`);
   const kind = () => document.querySelector('[name=k]:checked').value;
-  document.querySelectorAll('[name=k]').forEach(x => { x.onchange = () => { $('km').hidden = kind() === 'restart'; $('kr').hidden = kind() !== 'restart'; $('kc').hidden = kind() !== 'charges'; }; });
-  $('wb').onclick = () => act(() => api(url + '/waivers', {method: 'POST', body: {kind: kind(), reason: jf('wr'), committee_ref: jf('wc'),
-    ...(kind() !== 'restart' ? {period_ids: [...document.querySelectorAll('.pd:checked')].map(x => Number(x.value)), charges: kind() === 'charges' ? [...document.querySelectorAll('.ch:checked')].map(x => x.value) : []} : {subscription_id: Number(jf('ws')), restart_date: jf('wd') || null})}}), async () => go('#/waivers'));
+  document.querySelectorAll('[name=k]').forEach(x => { x.onchange = () => { $('km').hidden = kind() === 'restart'; $('kr').hidden = kind() !== 'restart'; $('kc').hidden = kind() !== 'charges'; large(); }; });
+  const large = () => { const sub = w.subscriptions.find(x => String(x.id) === jf('ws')), n = kind() === 'restart' ? (sub?.periods || []).filter(p => p.start < jf('wd')).length : document.querySelectorAll('.pd:checked').length; $('wa2l').hidden = n <= A.large_months; };
+  $('km').onchange = large; $('kr').onchange = large;
+  $('wb').onclick = () => act(() => { if (!jf('wa1') || !$('wa2l').hidden && !jf('wa2')) throw new Error('Choose who should approve'); return api(url + '/waivers', {method: 'POST', body: {kind: kind(), reason: jf('wr'), committee_ref: jf('wc'), approver: jf('wa1'), second: $('wa2l').hidden ? null : jf('wa2') || null,
+    ...(kind() !== 'restart' ? {period_ids: [...document.querySelectorAll('.pd:checked')].map(x => Number(x.value)), charges: kind() === 'charges' ? [...document.querySelectorAll('.ch:checked')].map(x => x.value) : []} : {subscription_id: Number(jf('ws')) , restart_date: jf('wd') || null})}}); }, async () => go('#/waivers'));
 }
 
 export async function waiversView(status = 'pending') {
   const list = await api('/waivers?status=' + status);
-  const approver = ['treasurer', 'general_secretary', 'president'].includes(me.role);
   shell(`<div><h1>Waive off</h1><div class="mu">Start a request from the small link at the bottom of the member's page.</div></div><div id="xe"></div>
     <div class="tabs">${['pending', 'approved', 'rejected'].map(x => `<a class="btn ${x === status ? 'p' : ''}" href="#/waivers/${x}">${{pending: 'Waiting', approved: 'Approved', rejected: 'Refused'}[x]}</a>`).join('')}</div>
-    ${list.map(w => `<section class="card" data-w="${w.id}"><div class="tabs"><div style="flex:1;min-width:220px"><h2 style="margin:0"><a href="#/member/${encodeURIComponent(w.member_number)}">${esc(w.name)}</a> <span class="mu">${esc(w.member_number)}</span></h2></div>${w.large ? '<span class="tag wa">Large: needs the President too</span>' : ''}</div>
+    ${list.map(w => `<section class="card" data-w="${w.id}"><div class="tabs"><div style="flex:1;min-width:220px"><h2 style="margin:0"><a href="#/member/${encodeURIComponent(w.member_number)}">${esc(w.name)}</a> <span class="mu">${esc(w.member_number)}</span></h2></div>${w.large ? '<span class="tag wa">Large: needs two approvals</span>' : ''}</div>
       <p>${w.kind === 'restart' ? `Restart ${esc(w.subscription)} from <b>${date(w.restart_date)}</b>, cancelling ${w.months} unpaid month${w.months === 1 ? '' : 's'}` : `Waive ${w.kind === 'charges' ? `only <b>${w.charges.map(esc).join(', ')}</b> for ` : ''}<b>${w.months} month${w.months === 1 ? '' : 's'}</b>`}${w.from ? ` (${date(w.from)} to ${date(w.to)})` : ''}${status === 'pending' ? `, ${bd(w.amount)}` : ''}</p>
-      <div class="mu">${esc(w.reason)} · ${esc(w.committee_ref)} · Requested by ${esc(w.requested_by)}${w.approvals.map(a => ` · Approved by ${esc(a.who)} (${words(a.role)})`).join('')}${w.note ? ' · Refused: ' + esc(w.note) : ''}</div>
-      ${status === 'pending' && approver && !w.mine && !w.approvals.some(a => a.who === me.username) ? '<div class="tabs" style="margin-top:12px"><button class="btn p s yes">Approve</button><input class="note" placeholder="Reason, if you refuse" aria-label="Reason" style="flex:1;max-width:320px"><button class="btn s no">Refuse</button></div>' : ''}</section>`).join('') || '<section class="card"><div class="mu">Nothing here.</div></section>'}`);
+      <div class="mu">${esc(w.reason)} · ${esc(w.committee_ref)} · Requested by ${esc(w.requested_by)}${w.asked.length ? ` · Approval from ${w.asked.map(esc).join(' and ')}` : ''}${w.approvals.map(a => ` · Approved by ${esc(a.who)}`).join('')}${w.note ? ' · Refused: ' + esc(w.note) : ''}</div>
+      ${w.can ? '<div class="tabs" style="margin-top:12px"><button class="btn p s yes">Approve</button><input class="note" placeholder="Reason, if you refuse" aria-label="Reason" style="flex:1;max-width:320px"><button class="btn s no">Refuse</button></div>' : ''}</section>`).join('') || '<section class="card"><div class="mu">Nothing here.</div></section>'}`);
   document.querySelectorAll('[data-w]').forEach(box => {
     const send = what => act(() => api(`/waivers/${box.dataset.w}/${what}`, {method: 'POST', body: {note: box.querySelector('.note').value.trim()}}), () => waiversView(status));
     if (box.querySelector('.yes')) { box.querySelector('.yes').onclick = () => send('approve'); box.querySelector('.no').onclick = () => send('reject'); }
@@ -102,25 +105,47 @@ export async function waiversView(status = 'pending') {
 
 /* ---------- staff logins ---------- */
 export async function staffView() {
-  const [users, roles] = await Promise.all([api('/users'), api('/roles')]);
-  const options = now => roles.map(r => `<option value="${r.role}" ${r.role === now ? 'selected' : ''}>${words(r.role)}</option>`).join('');
-  shell(`<div><h1>Staff logins</h1><div class="mu">Give each person their own login. The role decides what they can see and do.</div></div><div id="xe"></div>
-    <section class="card"><div class="scroll"><table><thead><tr><th>Name</th><th>Role</th><th>Login</th><th></th></tr></thead><tbody>${users.map(u => `<tr data-u="${u.id}"><td><b>${esc(u.full_name)}</b><div class="mu">${esc(u.username)}</div></td>
-      <td>${u.username === me.username ? words(u.role) : `<select class="ro" aria-label="Role of ${esc(u.full_name)}">${options(u.role)}</select>`}</td><td><span class="tag ${u.active ? 'ok' : 'er'}">${u.active ? 'On' : 'Off'}</span></td>
-      <td>${u.username === me.username ? '<span class="mu">You</span>' : `<button class="btn s sw">${u.active ? 'Switch off' : 'Switch on'}</button> <button class="btn s rp">Reset password</button><div class="xp"></div>`}</td></tr>`).join('')}</tbody></table></div></section>
-    <section class="card"><h2>Add a staff login</h2><div class="fields"><label class="f">Full name<input id="un"></label><label class="f">Username<input id="uu" autocomplete="off"></label><label class="f">Role<select id="ur">${options('office_staff')}</select></label>
-      <label class="f">First password (10 or more characters)<input id="up" autocomplete="off"></label><button class="btn p" id="ua">Add</button></div><div class="mu" style="margin-top:10px">The person must choose a new password at the first login.</div></section>
-    <section class="card"><h2>What each role can do</h2>${roles.map(r => `<div class="row"><b style="flex:0 0 160px">${words(r.role)}</b><span class="mu" style="flex:1">${r.can.map(esc).join(', ')}</span></div>`).join('')}</section>`);
-  $('ua').onclick = () => act(() => api('/users', {method: 'POST', body: {full_name: jf('un'), username: jf('uu'), role: jf('ur'), temp_password: jf('up')}}), staffView);
+  const [users, roles, P] = await Promise.all([api('/users'), api('/roles'), api('/permissions')]);
+  const name = Object.fromEntries(P.perms.map(p => [p.code, p.name])), all = u => u.perms.includes('*');
+  const place = u => u.title || (u.role === 'custom' ? '' : words(u.role));
+  shell(`<div><h1>Staff logins</h1><div class="mu">Each person has one login. You tick what the person can see and do. Someone with two positions needs only one login.</div></div><div id="xe"></div>
+    <section class="card"><div class="tabs" style="margin-bottom:10px"><button class="btn p" id="ua">Add a staff login</button></div><div class="scroll"><table><thead><tr><th>Name</th><th>Position</th><th>Can see and do</th><th>Login</th><th></th></tr></thead><tbody>${users.map(u => `<tr data-u="${u.id}"><td><b>${esc(u.full_name)}</b><div class="mu">${esc(u.username)}</div></td>
+      <td>${esc(place(u) || '-')}</td><td class="mu" style="max-width:380px">${all(u) ? 'Everything (admin)' : `${u.perms.length} permissions: ${u.perms.slice(0, 4).map(p => esc(name[p])).join(', ')}${u.perms.length > 4 ? ' and more' : ''}`}</td><td><span class="tag ${u.active ? 'ok' : 'er'}">${u.active ? 'On' : 'Off'}</span></td>
+      <td><button class="btn s ed">Change</button>${u.username === me.username ? ' <span class="mu">You</span>' : ` <button class="btn s sw">${u.active ? 'Switch off' : 'Switch on'}</button> <button class="btn s rp">Reset password</button><div class="xp"></div>`}</td></tr>`).join('')}</tbody></table></div></section><div id="uf"></div>`);
+  const form = u => {
+    const self = u?.username === me.username, has = new Set(u?.perms || []), off = new Set(u?.cards_off || []);
+    $('uf').innerHTML = `<section class="card"><h2>${u ? 'Change ' + esc(u.full_name) : 'Add a staff login'}</h2><div class="fields"><label class="f">Full name<input id="un" value="${esc(u?.full_name)}"></label><label class="f">Position, only for information<input id="ut" value="${esc(u ? place(u) : '')}" placeholder="General Secretary, Treasurer"></label>
+        ${u ? '' : '<label class="f">Username<input id="uu" autocomplete="off"></label><label class="f">First password (10 or more characters)<input id="up" autocomplete="off"></label>'}</div>
+      ${self ? '<p class="mu">You cannot change your own permissions. Another admin can.</p>' : `<h2 style="margin-top:18px">Start from a ready list (optional)</h2><p class="mu">Press one or more. The ticks below are added, and you can change them.</p><div class="tabs">${roles.filter(r => !r.perms.includes('*')).map(r => `<button type="button" class="btn s" data-add="${r.role}">${words(r.role)}</button>`).join('')}<button type="button" class="btn s" id="uz">Clear all</button></div>
+      <h2 style="margin-top:18px">What this person can see and do</h2><label class="opt"><input type="checkbox" id="u_all" ${has.has('*') ? 'checked' : ''}><span><b>Everything (admin)</b><div class="mu">Also staff logins, settings, import and export.</div></span></label>
+      <div id="upl">${[...new Set(P.perms.map(p => p.group))].map(g => `<h3 style="margin:16px 0 4px;font-size:15px">${g}</h3><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:4px 18px">${P.perms.filter(p => p.group === g).map(p => `<label style="padding:6px 0"><input type="checkbox" class="pm" value="${p.code}" ${has.has(p.code) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>`).join('')}</div>`}
+      <h2 style="margin-top:18px">Dashboard cards</h2><p class="mu">Only cards that fit the permissions can show.</p><div id="ucd" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 18px">${P.cards.map(c => `<label style="padding:6px 0" data-needs="${c.needs.join(' ')}"><input type="checkbox" class="cd" value="${c.code}" ${off.has(c.code) ? '' : 'checked'}> ${esc(c.name)}</label>`).join('')}</div>
+      <div id="ux"></div><div class="tabs" style="margin-top:16px"><button class="btn p" id="us">Save</button><button class="btn" id="uc">Close</button></div>${u ? '' : '<div class="mu" style="margin-top:10px">The person must choose a new password at the first login.</div>'}</section>`;
+    const ticked = () => (self ? u.perms : $('u_all').checked ? ['*'] : [...document.querySelectorAll('.pm:checked')].map(x => x.value));
+    const sync = () => { if (!self) $('upl').hidden = $('u_all').checked; const now = ticked(); document.querySelectorAll('#ucd [data-needs]').forEach(l => { l.hidden = !now.includes('*') && !l.dataset.needs.split(' ').some(n => now.includes(n)); }); };
+    $('uf').onchange = sync; sync();
+    document.querySelectorAll('[data-add]').forEach(b => { b.onclick = () => { const r = roles.find(x => x.role === b.dataset.add); document.querySelectorAll('.pm').forEach(x => { if (r.perms.includes(x.value)) x.checked = true; }); if (!jf('ut').toLowerCase().includes(words(r.role).toLowerCase())) $('ut').value = [jf('ut'), words(r.role)].filter(Boolean).join(', '); sync(); }; });
+    if ($('uz')) $('uz').onclick = () => { document.querySelectorAll('.pm').forEach(x => { x.checked = false; }); sync(); };
+    $('uc').onclick = () => { $('uf').innerHTML = ''; };
+    $('us').onclick = async () => {
+      const body = {full_name: jf('un'), title: jf('ut'), cards_off: [...document.querySelectorAll('.cd:not(:checked)')].map(x => x.value), ...(self ? {} : {perms: ticked()})};
+      try {
+        if (!self && !body.perms.length) throw new Error('Tick at least one thing this person can do');
+        await (u ? api('/users/' + u.id, {method: 'PATCH', body}) : api('/users', {method: 'POST', body: {...body, username: jf('uu'), temp_password: jf('up')}}));
+        await staffView(); $('xe').innerHTML = `<div class="msg ok">${esc(body.full_name)} is saved.</div>`;
+      } catch (e) { showError($('ux'), e); }
+    };
+    $('uf').scrollIntoView({block: 'start'});
+  };
+  $('ua').onclick = () => form(null);
   document.querySelectorAll('[data-u]').forEach(tr => {
-    const patch = body => act(() => api('/users/' + tr.dataset.u, {method: 'PATCH', body}), staffView);
-    const on = users.find(u => u.id === Number(tr.dataset.u));
+    const u = users.find(x => x.id === Number(tr.dataset.u));
+    tr.querySelector('.ed').onclick = () => form(u);
     if (!tr.querySelector('.sw')) return;
-    tr.querySelector('.ro').onchange = e => patch({role: e.target.value});
-    tr.querySelector('.sw').onclick = () => patch({active: !on.active});
+    tr.querySelector('.sw').onclick = () => act(() => api('/users/' + u.id, {method: 'PATCH', body: {active: !u.active}}), staffView);
     tr.querySelector('.rp').onclick = () => {
       tr.querySelector('.xp').innerHTML = '<label class="f">New first password<input class="np" autocomplete="off"></label><button class="btn p s" style="margin-top:8px">Save</button>';
-      tr.querySelector('.xp button').onclick = () => act(() => api(`/users/${tr.dataset.u}/reset-password`, {method: 'POST', body: {temp_password: tr.querySelector('.np').value.trim()}}), staffView);
+      tr.querySelector('.xp button').onclick = () => act(() => api(`/users/${u.id}/reset-password`, {method: 'POST', body: {temp_password: tr.querySelector('.np').value.trim()}}), staffView);
     };
   });
 }
@@ -128,20 +153,15 @@ export async function staffView() {
 /* ---------- general settings (added under the subscription settings) ---------- */
 export async function settingsPage() {
   const main = document.querySelector('main');
-  const [general, boards] = await Promise.all([api('/settings/general'), api('/settings/dashboard')]);
-  main.insertAdjacentHTML('beforeend', `<section class="card"><h2>General</h2><div class="fields">${general.map(x => `<label class="f">${esc(x.label)}<input data-g="${x.key}" type="number" min="0" step="${x.key === 'library_deposit' ? '0.001' : '1'}" ${x.key === 'event_all_venues' ? 'max="1"' : ''} value="${esc(x.value)}"></label>`).join('')}</div>
-      <button class="btn p" id="ge" style="margin-top:16px">Save</button><div id="gx"></div></section>
-    <section class="card"><h2>Dashboard cards for each role</h2><div class="mu">Changes are saved as you tick.</div><div id="bx"></div>${boards.map(b => `<div class="row" data-r="${b.role}" style="justify-content:flex-start;flex-wrap:wrap"><b style="flex:0 0 160px">${words(b.role)}</b>${b.cards.map(c => `<label style="font-size:14px"><input type="checkbox" value="${c.code}" ${c.on ? 'checked' : ''}> ${esc(c.title)}</label>`).join('')}</div>`).join('')}</section>`);
+  const general = await api('/settings/general');
+  main.insertAdjacentHTML('beforeend', `<section class="card"><h2>General</h2><div class="fields">${general.map(x => `<label class="f">${esc(x.label)}<input data-g="${x.key}" ${x.key === 'app_receipts_from' ? 'type="date"' : `type="number" min="0" step="${x.key === 'library_deposit' ? '0.001' : '1'}" ${x.key === 'event_all_venues' ? 'max="1"' : ''}`} value="${esc(x.value)}"></label>`).join('')}</div>
+      <button class="btn p" id="ge" style="margin-top:16px">Save</button><div id="gx"></div></section>`);
   $('ge').onclick = async () => {
     try {
       await api('/settings/general', {method: 'PUT', body: Object.fromEntries([...document.querySelectorAll('[data-g]')].map(i => [i.dataset.g, i.value]))});
       $('gx').innerHTML = '<div class="msg ok">Saved.</div>';
     } catch (e) { showError($('gx'), e); }
   };
-  document.querySelectorAll('[data-r]').forEach(row => { row.onchange = async () => {
-    try { await api('/settings/dashboard', {method: 'PUT', body: {role: row.dataset.r, off: [...row.querySelectorAll('input:not(:checked)')].map(i => i.value)}}); $('bx').innerHTML = ''; }
-    catch (e) { showError($('bx'), e); }
-  }; });
 }
 
 /* ---------- activity log ---------- */

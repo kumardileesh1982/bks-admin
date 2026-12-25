@@ -1,6 +1,6 @@
 """Desk collections by volunteers, such as Sadhya or a donation. Only to keep track: they never go to the accounts or to Tally.
 The admin decides what each payment window asks. The desk hands the money to the office when it settles."""
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
 
@@ -16,7 +16,8 @@ from .api_members import get_member, today
 from .auth import require, require_any
 from .billing import ZERO, money
 from .deps import get_db
-from .pay import Part, parts_of, read, words
+from .pay import METHODS, Part, parts_of, read, words
+from .reports import paid_dates
 from .services import audit, next_number
 
 router = APIRouter()
@@ -36,6 +37,12 @@ def unsettled(s: Session) -> dict[int, dict[str, Decimal]]:
         by = out.setdefault(p.desk_id, {})
         for method, amount, _ in parts_of(p):
             by[method] = money(by.get(method, ZERO) + amount)
+    left: dict[int, Decimal] = {}  # what was not handed over at an earlier settlement
+    for desk_id, total, received in s.execute(select(m.Settlement.desk_id, m.Settlement.total, m.Settlement.received).where(m.Settlement.received.is_not(None))):
+        left[desk_id] = left.get(desk_id, ZERO) + total - received
+    for desk_id, amount in left.items():
+        if money(amount):
+            out.setdefault(desk_id, {})["balance"] = money(amount)
     return out
 
 
@@ -43,14 +50,22 @@ class Item(BaseModel):
     price: Decimal | None = Field(None, gt=0, le=10000, decimal_places=3)  # empty: staff type the amount
     quantity: bool = False  # ask how many
     discount: bool = True
+    letterhead: bool = False  # this item gets a receipt with the BKS letterhead
 
 
 class Config(BaseModel):
     """What the payment window asks. The name and the amount are always there."""
     mobile: bool = True  # ask the mobile number (it may be left empty)
     member: bool = True  # ask "member, yes or no"
-    discount: bool = False  # members pay less
+    letterhead: bool = False  # every receipt of this desk has the BKS letterhead
+    general: bool = False  # everyone pays less
+    general_kind: Literal["percent", "amount"] = "percent"
+    general_value: Decimal = Field(Decimal(0), ge=0, le=10000, decimal_places=3)
+    discount: bool = False  # members pay less, when the membership is paid up to date
+    kind: Literal["percent", "amount"] = "percent"
     percent: Decimal = Field(Decimal(0), ge=0, le=100, decimal_places=2)
+    amount: Decimal = Field(Decimal(0), ge=0, le=10000, decimal_places=3)  # BD for each piece
+    grace: int = Field(0, ge=0, le=365)  # days after the paid-up-to date
     max_qty: int = Field(0, ge=0, le=1000)  # highest quantity with the discount; 0 is no limit
     per: Literal["receipt", "day", "month", "year"] = "receipt"  # the limit counts for this long
     month: bool = False  # ask the month the payment is for
@@ -84,8 +99,10 @@ def _set_config(s: Session, d: m.Desk, body: DeskIn):
     if body.config is None:
         return
     c = body.config
-    if c.discount and (not c.member or not c.percent):
-        raise HTTPException(422, "For a member discount, switch on Member or not, and write the percent")
+    if c.discount and (not c.member or not (c.percent if c.kind == "percent" else c.amount)):
+        raise HTTPException(422, "For a member discount, switch on Member or not, and write how much")
+    if c.general and (not c.general_value or c.general_kind == "percent" and c.general_value > 100):
+        raise HTTPException(422, "Write how much the general discount is")
     c.items = {k: v for k, v in c.items.items() if k in values(s, f"desk:{d.id}")}
     d.config = c.model_dump(mode="json")
 
@@ -148,6 +165,16 @@ def _used(s: Session, d: m.Desk, member: m.Member, per: str) -> int:
     return sum((-1 if p.amount < 0 else 1) * (p.details or {}).get("discounted", 0) for p in rows)
 
 
+def _cut(kind: str, value: Decimal, full: Decimal, n: int, qty: int) -> Decimal:
+    """The discount on n of the qty pieces."""
+    part = full * n / qty
+    return money(min(part, value * n) if kind == "amount" else part * value / 100)
+
+
+def _say(kind: str, value: Decimal) -> str:
+    return f"BD {value:.3f} each" if kind == "amount" else f"{value.normalize():f}%"
+
+
 def work_out(s: Session, d: m.Desk, body: Pay) -> tuple[Decimal, dict, m.Member | None]:
     """The amount to pay. The server decides the prices and the discount, never the screen."""
     c, names = config(d), values(s, f"desk:{d.id}")
@@ -163,10 +190,14 @@ def work_out(s: Session, d: m.Desk, body: Pay) -> tuple[Decimal, dict, m.Member 
         raise HTTPException(409, "This member is on hold or has left. No service can be used as a member.")
     if c.month and not body.month:
         raise HTTPException(422, "Choose the month this payment is for")
-    left = None
+    left, note = None, None
     if member and c.discount:
+        paid = paid_dates(s, member.id).get(member.id)
+        if paid is None or today() > paid + timedelta(days=c.grace):
+            note = "No member discount: the membership is not paid up to date" + (f" (paid up to {paid:%d/%m/%Y})" if paid else "")
+    if member and c.discount and not note:
         left = max(0, c.max_qty - _used(s, d, member, c.per)) if c.max_qty else 10 ** 6
-    lines, before, off, discounted = [], ZERO, ZERO, 0
+    lines, before, off, discounted, used = [], ZERO, ZERO, 0, set()
     for i in items:
         rule = (c.items.get(i.name) or Item()) if i.name in names else Item(discount=False)  # a custom item: the desk writes the amount
         qty = i.quantity if rule.quantity else 1
@@ -174,14 +205,20 @@ def work_out(s: Session, d: m.Desk, body: Pay) -> tuple[Decimal, dict, m.Member 
         if full is None:
             raise HTTPException(422, "Write the amount")
         n = min(qty, left) if left is not None and rule.discount else 0
-        cut = money(full * n / qty * c.percent / 100)
-        if left is not None:
+        # The bigger of the two discounts, never both.
+        mine = _cut(c.kind, c.percent if c.kind == "percent" else c.amount, full, n, qty) if n else ZERO
+        everyone = _cut(c.general_kind, c.general_value, full, qty, qty) if c.general and rule.discount else ZERO
+        cut = max(mine, everyone)
+        if n and mine >= everyone:
             left -= n
-        discounted += n
+            discounted += n
+            used.add("Member discount " + _say(c.kind, c.percent if c.kind == "percent" else c.amount))
+        elif cut:
+            used.add("Discount " + _say(c.general_kind, c.general_value))
         before, off = before + full, off + cut
         lines.append({"name": i.name, "quantity": qty, "full": f"{full:.3f}", "discount": f"{cut:.3f}", "amount": f"{full - cut:.3f}"})
     total = money(before - off)
-    details = {"lines": lines, "before": f"{before:.3f}", "discount": f"{off:.3f}", "percent": f"{c.percent.normalize():f}" if off else None, "discounted": discounted,
+    details = {"lines": lines, "before": f"{before:.3f}", "discount": f"{off:.3f}", "discount_text": " and ".join(sorted(used)) if off else None, "note": note, "discounted": discounted, "letterhead": c.letterhead or any((c.items.get(i.name) or Item()).letterhead for i in items if i.name in names),
                "month": body.month if c.month else None, "member": bool(member) if c.member else None}
     return total, details, member
 
@@ -204,6 +241,7 @@ def receive(desk_id: int, body: Pay, user: m.User = Depends(USE), s: Session = D
         raise HTTPException(409, f"The amount is now BD {total:.3f}. Please check it again.")
     if total <= ZERO:
         raise HTTPException(422, "There is nothing to pay")
+    details.pop("note")
     details["mobile"] = "".join(x for x in body.mobile or "" if x.isdigit() or x == "+") or None if config(d).mobile else None
     how = read(s, body.parts, body.method or "cash", total)
     about = ", ".join(x["name"] + (f" x {x['quantity']}" if x["quantity"] > 1 else "") for x in details["lines"])[:270]
@@ -279,7 +317,9 @@ def track_file(day_from: date | None = None, day_to: date | None = None, desk_id
 
 
 class Settle(BaseModel):
-    total: Decimal  # what the staff saw and counted
+    total: Decimal  # what the staff saw
+    received: dict[str, Decimal] | None = None  # what the office got, by payment method; empty: all of it
+    note: str | None = Field(None, max_length=300)
 
 
 @router.post("/desks/{desk_id}/settle")
@@ -290,22 +330,30 @@ def settle(desk_id: int, body: Settle, user: m.User = Depends(require("desks.set
     for p in rows:
         for method, amount, _ in parts_of(p):
             by[method] = by.get(method, ZERO) + amount
-    total = money(sum(by.values(), ZERO))
-    if not rows:
+    total, before = money(sum(by.values(), ZERO)), unsettled(s).get(d.id, {}).get("balance", ZERO)
+    due = money(total + before)
+    if not rows and not before:
         raise HTTPException(409, "Nothing to settle")
-    if total != money(body.total):
-        raise HTTPException(409, f"The amount changed to BD {total:.3f}. Check it and settle again.")
-    x = m.Settlement(desk_id=d.id, day=today(), total=total, by_method={k: f"{v:.3f}" for k, v in by.items()}, created_by=user.username)
+    if due != money(body.total):
+        raise HTTPException(409, f"The amount changed to BD {due:.3f}. Check it and settle again.")
+    got = due if body.received is None else money(sum(body.received.values(), ZERO))
+    if body.received is not None and (not set(body.received) <= set(METHODS) or any(v < 0 for v in body.received.values()) and due >= 0):
+        raise HTTPException(422, "Check the amounts")
+    if not min(due, ZERO) <= got <= max(due, ZERO) or due and not got:
+        raise HTTPException(422, f"Write what the office received, up to BD {due:.3f}")
+    x = m.Settlement(desk_id=d.id, day=today(), total=total, by_method={k: f"{v:.3f}" for k, v in by.items()}, created_by=user.username, received=got, note=(body.note or "").strip() or None,
+                     received_by={k: f"{v:.3f}" for k, v in body.received.items() if v} if body.received is not None else None)
     s.add(x)
     s.flush()
     for p in rows:
         p.settlement_id = x.id
-    audit(s, user.username, "desk", d.id, "settle", after={"total": str(total), "payments": len(rows)})
+    audit(s, user.username, "desk", d.id, "settle", after={"due": str(due), "received": str(got), "payments": len(rows)})
     s.commit()
-    return {"total": f"{total:.3f}", "payments": len(rows)}
+    return {"total": f"{total:.3f}", "received": f"{got:.3f}", "left": f"{due - got:.3f}", "payments": len(rows)}
 
 
 @router.get("/desks/settlements")
 def settlements(user: m.User = Depends(USE), s: Session = Depends(get_db)):
-    return [{"id": x.id, "desk": name, "day": x.day, "total": f"{x.total:.3f}", "by_method": x.by_method, "by": x.created_by}
+    return [{"id": x.id, "desk": name, "day": x.day, "total": f"{x.total:.3f}", "by_method": x.by_method, "by": x.created_by, "note": x.note,
+             "received": f"{x.received if x.received is not None else x.total:.3f}", "received_by": x.received_by or x.by_method}
             for x, name in s.execute(select(m.Settlement, m.Desk.name).join(m.Desk, m.Desk.id == m.Settlement.desk_id).order_by(m.Settlement.id.desc()).limit(50))]

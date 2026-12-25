@@ -32,6 +32,7 @@ SETTINGS = {  # key: (label, default, lowest, highest)
     "library_deposit": ("Library: guest deposit (BD)", "25.000", 0, 1000),
     "vehicle_limit": ("Vehicles for each member", "3", 1, 20),
     "event_all_venues": ("Events: allow only one event at a time in all venues together (0 = check each venue separately)", "1", 0, 1),
+    "app_receipts_from": ("Member app: show receipts from this date", "2027-01-01", None, None),
     "waiver_large_months": ("Waive off: more months than this also needs the President", "6", 1, 120),
 }
 
@@ -48,6 +49,15 @@ def save_settings(body: dict[str, str], user: m.User = Depends(require("users.ma
         if k not in SETTINGS:
             raise HTTPException(422, "Unknown setting")
         label, default, low, high = SETTINGS[k]
+        if low is None:  # a date
+            try:
+                new = str(date.fromisoformat(text.strip()))
+            except ValueError:
+                raise HTTPException(422, f"{label}: choose a date")
+            if new != (old := _setting(s, k, default)):
+                before[k], after[k] = old, new
+                s.merge(m.Setting(key=k, value=new))
+            continue
         try:
             v = Decimal(text.strip())
             ok = v.is_finite() and low <= v <= high and (k == "library_deposit" or v == int(v))
@@ -71,7 +81,7 @@ CARDS = {  # code: (title, permissions that may see it)
     "dues": ("Membership dues", ("payments.receive", "reports.view", "members.edit")),
     "badminton": ("Badminton dues", ("badminton.view", "payments.receive", "reports.view")),
     "members": ("Members", ("members.view",)),
-    "waivers": ("Waive off waiting", ("waiver.approve", "waiver.request")),
+    "waivers": ("Waive off waiting", ("waiver.approve", "waiver.approve_large", "waiver.request")),
     "invoices": ("Invoices and sponsorships due", ("billing.view",)),
     "problems": ("Problems reported by members", ("problems.answer",)),
     "desks": ("Desks not settled", ("desks.receive", "reports.view")),
@@ -86,8 +96,8 @@ def _off(s: Session, role: str) -> set[str]:
     return set(filter(None, _setting(s, f"dash_off:{role}", "").split(",")))
 
 
-def _may(role: str, code: str) -> bool:
-    return any(allowed(role, p) for p in CARDS[code][1])
+def _may(who, code: str) -> bool:
+    return any(allowed(who, p) for p in CARDS[code][1])
 
 
 @router.get("/dashboard")
@@ -95,8 +105,8 @@ def dashboard(user: m.User = Depends(current_user), s: Session = Depends(get_db)
     role = user.role
     if user.must_change_password:
         raise HTTPException(403, "Change your password first")
-    off, day, out = _off(s, role), today(), []
-    show = [c for c in CARDS if _may(role, c) and c not in off]
+    off, day, out = _off(s, role) if user.cards_off is None else set(user.cards_off), today(), []
+    show = [c for c in CARDS if _may(user, c) and c not in off]
     owed = dues(s, day, day) if {"dues", "badminton"} & set(show) else []
     for code in show:
         card = {"code": code, "title": CARDS[code][0], "rows": [], "link": None, "big": None}
@@ -168,7 +178,7 @@ def _dues(user: m.User, s: Session, day: date | None, code: str, inactive: bool,
     day = day or today()
     if day > today() + timedelta(days=366):
         raise HTTPException(422, "Choose a date within one year")
-    if not any(allowed(user.role, p) for p in ("payments.receive", "reports.view", "members.edit")):
+    if not any(allowed(user, p) for p in ("payments.receive", "reports.view", "members.edit")):
         code = "badminton"  # a badminton login sees only badminton
     rows, q = dues(s, day, today(), code or None, only_active=not inactive), q.strip().lower()
     return day, [x for x in rows if x["months"] >= months and (not q or any(q in str(x[k] or "").lower() for k in ("name", "member_number", "old_member_number", "mobile")))]
@@ -229,6 +239,30 @@ class WaiverIn(BaseModel):
     restart_date: date | None = None
     reason: str = Field(min_length=3, max_length=300)
     committee_ref: str = Field(min_length=2, max_length=200)
+    approver: str | None = Field(None, max_length=50)  # username
+    second: str | None = Field(None, max_length=50)  # username, for a large waive off
+
+
+def approvers(s: Session) -> list[m.User]:
+    return [u for u in s.scalars(select(m.User).where(m.User.active).order_by(m.User.full_name)) if allowed(u, "waiver.approve") or allowed(u, "waiver.approve_large")]
+
+
+@router.get("/waivers/approvers")
+def approver_list(user: m.User = Depends(require("waiver.request")), s: Session = Depends(get_db)):
+    return {"large_months": int(_setting(s, "waiver_large_months", "6")), "people": [{"username": u.username, "name": u.full_name, "title": u.title or (u.role if u.role != "custom" else ""), "large": allowed(u, "waiver.approve_large")}
+                                                                                    for u in approvers(s) if u.username != user.username]}
+
+
+def _chosen(s: Session, w: m.Waiver, body: WaiverIn, user: m.User) -> list[str] | None:
+    if not body.approver:
+        return None
+    names = [body.approver] + ([body.second] if w.large and body.second else [])
+    people = {u.username: u for u in approvers(s)}
+    if any(n not in people or n == user.username for n in names):
+        raise BillingError("Choose the approver from the list")
+    if w.large and (len(set(names)) < 2 or not any(allowed(people[n], "waiver.approve_large") for n in names)):
+        raise BillingError("A large waive off needs two different people, and one of them must be able to give the second approval")
+    return names
 
 
 @router.post("/members/{member_number}/waivers", status_code=201)
@@ -245,6 +279,7 @@ def add_waiver(member_number: str, body: WaiverIn, user: m.User = Depends(requir
         w = request_waiver(s, member, body.period_ids, body.reason, body.committee_ref, user.username,
                            large_months=int(_setting(s, "waiver_large_months", "6")), restart=restart,
                            charges=sorted(set(body.charges)) if body.kind == "charges" else None)
+        w.approvers = _chosen(s, w, body, user)
     except BillingError as e:
         s.rollback()
         raise HTTPException(409, str(e))
@@ -260,9 +295,9 @@ def _waived_amount(w: m.Waiver, p: m.Period) -> Decimal:
 
 
 @router.get("/waivers")
-def waivers(status: Literal["pending", "approved", "rejected"] = "pending", user: m.User = Depends(require_any("waiver.request", "waiver.approve")),
+def waivers(status: Literal["pending", "approved", "rejected"] = "pending", user: m.User = Depends(require_any("waiver.request", "waiver.approve", "waiver.approve_large")),
             s: Session = Depends(get_db)):
-    out = []
+    out, names = [], dict(s.execute(select(m.User.username, m.User.full_name)).all())
     for w in s.scalars(select(m.Waiver).where(m.Waiver.status == status).order_by(m.Waiver.id.desc()).limit(100)):
         member = s.get(m.Member, w.member_id)
         periods = [p for p in (s.get(m.Period, i) for i in w.period_ids) if p]
@@ -271,8 +306,13 @@ def waivers(status: Literal["pending", "approved", "rejected"] = "pending", user
                     "subscription": sub.label if sub else None, "reason": w.reason, "committee_ref": w.committee_ref, "requested_by": w.requested_by,
                     "large": w.large, "note": w.decided_note, "months": len(w.period_ids), "amount": f"{sum((_waived_amount(w, p) for p in periods), Decimal(0)):.3f}",
                     "from": min((p.start_date for p in periods), default=None), "to": max((p.end_date for p in periods), default=None),
-                    "approvals": [{"who": a.approver, "role": a.role} for a in w.approvals], "mine": w.requested_by == user.username})
+                    "approvals": [{"who": names.get(a.approver, a.approver), "role": a.role} for a in w.approvals], "asked": [names.get(n, n) for n in w.approvers or []], "can": status == "pending" and may_decide(user, w), "mine": w.requested_by == user.username})
     return out
+
+
+def may_decide(user: m.User, w: m.Waiver) -> bool:
+    return (user.username != w.requested_by and user.username not in {a.approver for a in w.approvals} and (user.username in w.approvers if w.approvers else True)
+            and (allowed(user, "waiver.approve") or allowed(user, "waiver.approve_large")))
 
 
 class Decision(BaseModel):
@@ -280,18 +320,19 @@ class Decision(BaseModel):
 
 
 @router.post("/waivers/{waiver_id}/{action}")
-def decide(waiver_id: int, action: Literal["approve", "reject"], body: Decision, user: m.User = Depends(require("waiver.approve")),
+def decide(waiver_id: int, action: Literal["approve", "reject"], body: Decision, user: m.User = Depends(require_any("waiver.approve", "waiver.approve_large")),
            s: Session = Depends(get_db)):
     w = s.scalar(select(m.Waiver).where(m.Waiver.id == waiver_id).with_for_update())
     if w is None:
         raise HTTPException(404, "Not found")
+    part = "large" if allowed(user, "waiver.approve_large") else "first"
     try:
         if action == "approve":
-            approve_waiver(s, w, user.username, user.role)
+            approve_waiver(s, w, user.username, part)
         else:
             if len(body.note.strip()) < 3:
                 raise BillingError("Write why the request is refused")
-            reject_waiver(s, w, user.username, user.role, body.note.strip())
+            reject_waiver(s, w, user.username, part, body.note.strip())
     except BillingError as e:
         s.rollback()
         raise HTTPException(409, str(e))
@@ -302,7 +343,18 @@ def decide(waiver_id: int, action: Literal["approve", "reject"], body: Decision,
 # ---- roles and activity log ----------------------------------------------
 @router.get("/roles")
 def roles(user: m.User = Depends(require("users.manage"))):
-    return [{"role": r, "can": ["Everything"] if "*" in p else [WORDS[x] for x in WORDS if x in p]} for r, p in PERMS.items()]
+    return [{"role": r, "can": ["Everything"] if "*" in p else [WORDS[x] for x in WORDS if x in p], "perms": sorted(p)} for r, p in PERMS.items() if r != "custom"]
+
+
+@router.get("/permissions")
+def permissions(user: m.User = Depends(require("users.manage"))):
+    """What can be ticked for a person, in plain words, and the dashboard cards."""
+    return {"perms": [{"code": k, "name": v, "group": next(g for g, keys in GROUPS.items() if k.split(".")[0] in keys)} for k, v in WORDS.items()],
+            "cards": [{"code": k, "name": t, "needs": list(p)} for k, (t, p) in CARDS.items()]}
+
+
+GROUPS = {"Members": ("members", "messages", "problems", "review", "badminton", "waiver"), "Money": ("payments", "billing", "vouchers", "desks", "tally", "ledgers", "reports"),
+          "Library": ("library",), "Events, offers and screens": ("events", "passes", "offers", "displays", "padasala"), "Entry": ("access",)}
 
 
 @router.get("/audit")

@@ -5,15 +5,15 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import models as m
-from .auth import require
+from .auth import require, require_any
 from .deps import get_db
 from .pay import METHODS, Part, read, words  # noqa: F401
-from .services import (BillingError, DuplicatePayment, apply_expired_holds, balance, next_receipt_no, outstanding, paid_up_to,
+from .services import (BillingError, DuplicatePayment, apply_expired_holds, audit, balance, next_receipt_no, outstanding, paid_up_to,
                        preview_payment, receive_payment, unpaid_periods)
 
 router = APIRouter()
@@ -118,3 +118,54 @@ def pay(member_number: str, body: PaymentIn, request: Request, tasks: Background
     emailed = after_payment(s, payment, request, tasks, user.username)
     return {"emailed": emailed, "receipt_no": payment.receipt_no, "amount": str(payment.amount), "method": words(payment), "paid_on": day,
             "paid_up_to": {x.key: paid_up_to(x) for x in member.subscriptions}}
+
+
+# ---- wishes and payment history -------------------------------------------
+class Wishes(BaseModel):
+    celebrate: str | None = Field(None, pattern=r"^\d\d-\d\d$")  # MM-DD, when it is not the date of birth
+    date_of_wedding: date | None = None
+    no_wishes: bool = False
+
+
+def wishes_of(member: m.Member) -> dict:
+    return {"celebrate": member.celebrate, "date_of_wedding": member.date_of_wedding, "no_wishes": member.no_wishes, "date_of_birth": member.date_of_birth}
+
+
+def save_wishes(s: Session, member: m.Member, body: Wishes, who: str):
+    if body.celebrate:
+        try:
+            date(2000, int(body.celebrate[:2]), int(body.celebrate[3:]))
+        except ValueError:
+            raise HTTPException(422, "This day is not in the calendar")
+    if body.date_of_wedding and body.date_of_wedding > today():
+        raise HTTPException(422, "The wedding date is after today")
+    look = lambda: {k: str(getattr(member, k)) for k in ("celebrate", "date_of_wedding", "no_wishes")}
+    before = look()
+    member.celebrate, member.date_of_wedding, member.no_wishes = body.celebrate, body.date_of_wedding, body.no_wishes
+    if look() != before:
+        audit(s, who, "member", member.id, "wishes", before=before, after=look())
+    s.commit()
+
+
+@router.get("/members/{member_number}/wishes")
+def wishes(member_number: str, user: m.User = Depends(require("members.view")), s: Session = Depends(get_db)):
+    return wishes_of(get_member(s, member_number))
+
+
+@router.put("/members/{member_number}/wishes")
+def put_wishes(member_number: str, body: Wishes, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
+    save_wishes(s, get_member(s, member_number), body, user.username)
+    return {"ok": True}
+
+
+@router.get("/members/{member_number}/history")
+def payment_history(member_number: str, user: m.User = Depends(require_any("payments.receive", "billing.view", "reports.view", "members.edit")), s: Session = Depends(get_db)):
+    """Every payment of the member, newest first. Each one opens its receipt."""
+    from .api_receipts import token  # here, because receipts need this module
+    member = get_member(s, member_number)
+    rows = s.scalars(select(m.Payment).where(m.Payment.member_id == member.id).order_by(m.Payment.paid_on.desc(), m.Payment.id.desc()).limit(500)).all()
+    gone = {p.reverses_id for p in rows if p.reverses_id}
+    span = {i: (a, b) for i, a, b in s.execute(select(m.Allocation.payment_id, func.min(m.Period.start_date), func.max(m.Period.end_date)).join(m.Period, m.Period.id == m.Allocation.period_id)
+                                               .where(m.Allocation.payment_id.in_([p.id for p in rows])).group_by(m.Allocation.payment_id))} if rows else {}
+    return [{"receipt_no": p.receipt_no, "day": p.paid_on, "about": p.about or "Subscription", "from": span.get(p.id, (None, None))[0], "to": span.get(p.id, (None, None))[1], "amount": f"{p.amount:.3f}",
+             "method": words(p), "returned": p.id in gone or p.reverses_id is not None, "url": f"/static/receipt.html#no={p.receipt_no}&t={token(p.receipt_no)}"} for p in rows]

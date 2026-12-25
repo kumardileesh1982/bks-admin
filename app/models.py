@@ -39,6 +39,9 @@ class Member(Base):
     status: Mapped[str] = mapped_column(String(10), default="active")  # active, on_hold, left
     access_manual_until: Mapped[date | None] = mapped_column(Date)
     vip: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # may enter in the VIP mode
+    date_of_wedding: Mapped[date | None] = mapped_column(Date)
+    celebrate: Mapped[str | None] = mapped_column(String(5))  # MM-DD, when the birthday is celebrated on another day
+    no_wishes: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # no birthday or wedding wishes, on screens or by message
     extra: Mapped[dict | None] = mapped_column(JSON)  # family, emergency contacts, vehicles etc.
     subscriptions: Mapped[list["MemberSubscription"]] = relationship(back_populates="member")
 
@@ -181,6 +184,7 @@ class Waiver(Base):
     subscription_id: Mapped[int | None] = mapped_column(Integer)  # restart only
     restart_date: Mapped[date | None] = mapped_column(Date)  # restart only
     decided_note: Mapped[str | None] = mapped_column(String(300))  # why it was refused
+    approvers: Mapped[list | None] = mapped_column(JSON)  # usernames chosen to approve
     approvals: Mapped[list["WaiverApproval"]] = relationship()
 
 
@@ -216,6 +220,9 @@ class User(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime)  # UTC, no timezone
+    title: Mapped[str | None] = mapped_column(String(100))  # the position, such as General Secretary; only words
+    perms: Mapped[list | None] = mapped_column(JSON)  # what the admin ticked; empty: as the role
+    cards_off: Mapped[list | None] = mapped_column(JSON)  # dashboard cards this person does not see
 
 
 class Setting(Base):
@@ -418,7 +425,7 @@ class LibraryGuest(Base):
 class Photo(Base):
     __tablename__ = "photos"
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), primary_key=True)
-    slot: Mapped[str] = mapped_column(String(20), primary_key=True)  # member, associate or f<family id>
+    slot: Mapped[str] = mapped_column(String(20), primary_key=True)  # member, associate, family (one picture of all) or f<family id>
     data: Mapped[bytes] = mapped_column(LargeBinary)
 
 
@@ -564,6 +571,9 @@ class Settlement(Base):
     total: Mapped[Decimal] = mapped_column(Money)
     by_method: Mapped[dict] = mapped_column(JSON)
     created_by: Mapped[str] = mapped_column(String(100))
+    received: Mapped[Decimal | None] = mapped_column(Money)  # what the office got; empty: all of it
+    received_by: Mapped[dict | None] = mapped_column(JSON)  # the same by payment method
+    note: Mapped[str | None] = mapped_column(String(300))
 
 
 class Offer(Base):

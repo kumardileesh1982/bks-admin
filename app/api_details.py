@@ -24,7 +24,7 @@ router = APIRouter()
 
 COLUMNS = ["title", "name", "cpr", "old_member_number", "date_joined", "date_of_birth", "blood_group", "education",
            "mobile", "whatsapp", "phone", "email", "address_bahrain", "address_india", "kerala_district",
-           "profession", "designation", "company_name", "proposed_by", "seconded_by"]
+           "profession", "designation", "company_name", "proposed_by", "seconded_by", "date_of_wedding"]
 EXTRA = ["interests", "other_clubs", "emergency_bahrain", "emergency_india", "spouse", "children",
          "associate_member", "vehicles"]
 
@@ -38,6 +38,7 @@ class Details(BaseModel):
     old_member_number: str | None = None
     date_joined: date | None = None
     date_of_birth: date | None = None
+    date_of_wedding: date | None = None
     blood_group: str | None = None
     education: str | None = None
     mobile: str | None = None
@@ -88,7 +89,7 @@ def details(member_number: str, user: m.User = Depends(require("members.view")),
     member = get_member(s, member_number)
     out = {k: getattr(member, k) for k in ["member_number", *COLUMNS]}
     out.update({k: (member.extra or {}).get(k) for k in EXTRA})
-    if not allowed(user.role, "members.edit") and out["cpr"]:
+    if not allowed(user, "members.edit") and out["cpr"]:
         out["cpr"] = "•••" + out["cpr"][-3:]
     return out
 
@@ -99,7 +100,7 @@ def save(member_number: str, body: Details, user: m.User = Depends(require("memb
     values = {k: (None if v == "" else v) for k, v in body.model_dump(exclude_unset=True).items() if k != "member_number"}
     number = (body.member_number or "").strip()
     if number and number != member.member_number:
-        if not allowed(user.role, "members.number"):
+        if not allowed(user, "members.number"):
             raise HTTPException(403, "Only the admin and the Office Secretary can change the member number")
         if len(number) > 20 or s.scalar(select(m.Member.id).where(m.Member.member_number == number)):
             raise HTTPException(409, "This member number is already used or is too long")

@@ -37,6 +37,7 @@ function login(message = '') {
 }
 
 /* ---------- pages ---------- */
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const TABS = [['home', 'Home', '<path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/>'], ['card', 'Card', '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/>'], ['dues', 'Dues', '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>'], ['events', 'Events', '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'], ['more', 'More', '<path d="M4 7h16M4 12h16M4 17h16"/>']];
 const google = e => `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(e.name)}&location=${encodeURIComponent(e.venue || '')}&ctz=Asia/Bahrain&dates=${e.day.replaceAll('-', '')}${e.starts ? `T${e.starts.replace(':', '')}00/${(e.end_day || e.day).replaceAll('-', '')}T${e.ends.replace(':', '')}00` : `/${new Date(Date.parse(e.day) + 864e5).toISOString().slice(0, 10).replaceAll('-', '')}`}`;
 const notice = n => `<section class="box">${n.picture ? `<img class="poster" src="${esc(n.picture)}" alt="" loading="lazy">` : ''}<b>${esc(n.title)}</b>${n.body ? `<p class="pre">${esc(n.body)}</p>` : ''}</section>`;
@@ -55,9 +56,11 @@ const PAGE = {
     <p class="mu">Worked out to ${day(R.as_of)}. Please pay at the BKS office.</p>
     <h2>Something not right?</h2><section class="box"><form id="pf"><label for="pt" style="margin-top:0">Tell the office what is wrong</label><textarea id="pt" rows="3" minlength="5" maxlength="1000" required></textarea><button class="w" style="margin-top:10px">Send to the office</button><p id="px" role="status"></p></form>
       ${R.problems.map(p => `<div class="row" style="display:block"><span class="mu">${day(p.day)}</span><br>${esc(p.text)}<br>${p.answer ? `<b>Office:</b> ${esc(p.answer)}` : '<span class="mu">Waiting for the office</span>'}</div>`).join('')}</section>
-    <h2>Receipts</h2><section class="box">${R.receipts.map(x => `<div class="row"><span><a href="${esc(x.url)}">${esc(x.no)}</a><br><span class="mu">${day(x.date)}${x.about ? ' · ' + esc(x.about) : ''}</span></span><span>BD ${x.amount}</span></div>`).join('') || 'No receipts yet'}</section>`,
+    <h2>Receipts</h2><section class="box">${R.receipts.map(x => `<div class="row"><span><a href="${esc(x.url)}">${esc(x.no)}</a><br><span class="mu">${day(x.date)}${x.about ? ' · ' + esc(x.about) : ''}</span></span><span>BD ${x.amount}</span></div>`).join('') || 'No receipts yet'}</section>${R.receipts_from > '2020' ? `<p class="mu">Receipts from ${day(R.receipts_from)}. For older ones, please ask the office.</p>` : ''}`,
   events: () => `<h1>Events</h1>${R.events.map(event).join('') || '<section class="box">No public events now.</section>'}`,
   more: () => `<h1>More</h1><section class="box"><div class="row"><span>Name</span><b>${esc(R.name)}</b></div><div class="row"><span>Membership No</span><b>${esc(R.member_number)}</b></div>${R.people.length > 1 ? `<div class="row"><span>Family</span><b style="text-align:right">${R.people.slice(1).map(p => esc(p.name)).join('<br>')}</b></div>` : ''}<p class="mu">To change your details, please contact the BKS office.</p></section>
+    <h2>Birthday and wedding wishes</h2><section class="box"><p class="mu">BKS may show your name and photo on the hall screens on your birthday and wedding day, and send you wishes.</p><form id="wf_"><label for="w1">Celebrate my birthday on</label><div style="display:flex;gap:8px"><select id="w1" style="flex:1"><option value="">My date of birth${R.wishes.date_of_birth ? ` (${Number(R.wishes.date_of_birth.slice(8))} ${MONTHS[Number(R.wishes.date_of_birth.slice(5, 7)) - 1]})` : ''}</option>${Array.from({length: 31}, (_, i) => `<option ${Number((R.wishes.celebrate || '').slice(3)) === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select><select id="w2" aria-label="Month" style="flex:1"><option value="">Month</option>${MONTHS.map((n, i) => `<option value="${i + 1}" ${Number((R.wishes.celebrate || '').slice(0, 2)) === i + 1 ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      <label for="w3">Wedding date</label><input id="w3" type="date" value="${R.wishes.date_of_wedding || ''}"><label style="display:flex;gap:10px;align-items:center;margin-top:14px"><input id="w4" type="checkbox" style="width:22px;height:22px;flex:none" ${R.wishes.no_wishes ? 'checked' : ''}>I do not want wishes</label><button class="p w" style="margin-top:14px">Save</button><p id="w5" role="status"></p></form></section>
     <section class="box"><b>BKS office</b><p><a href="tel:+97317251878">17 251 878</a><br><a href="mailto:bksamajam@gmail.com">bksamajam@gmail.com</a></p></section>${install()}<button id="o" class="w">Sign out</button>`,
 };
 async function card() {
@@ -81,7 +84,16 @@ function open(name) {
     box.querySelectorAll('[data-p]').forEach(b => { b.onclick = () => { box.querySelectorAll('[data-p]').forEach(x => x.classList.toggle('on', x === b)); who = b.dataset.p; run(); }; });
     run();
   }
-  if (tab === 'more') $('o').onclick = () => { put(null); login(); };
+  if (tab === 'more') {
+    $('o').onclick = () => { put(null); login(); };
+    $('w1').onchange = () => { if (!$('w1').value) $('w2').value = ''; };
+    $('wf_').onsubmit = async e => {
+      e.preventDefault();
+      const two = x => String(x).padStart(2, '0'), body = {celebrate: $('w1').value ? `${two($('w2').value)}-${two($('w1').value)}` : null, date_of_wedding: $('w3').value || null, no_wishes: $('w4').checked};
+      if ($('w1').value && !$('w2').value) { $('w5').textContent = 'Choose the month too.'; return; }
+      try { await call('/member-app/wishes', body, token); Object.assign(R.wishes, body); $('w5').textContent = 'Saved.'; } catch (x) { $('w5').textContent = x.message; }
+    };
+  }
   if (tab === 'dues') $('pf').onsubmit = async e => {
     e.preventDefault();
     const b = e.target.querySelector('button'); b.disabled = true;

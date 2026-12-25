@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from . import models as m
 from .deps import get_db
-from .permissions import PERMS, ROLES, allowed
+from .permissions import ROLES, WORDS, allowed, perms_of
 from .security import hash_password, make_token, read_token, verify_password
 from .services import audit, outstanding, paid_up_to
 
@@ -38,8 +38,8 @@ def require_any(*perms: str):
     def check(user: m.User = Depends(current_user)) -> m.User:
         if user.must_change_password:
             raise HTTPException(403, "Change your password first")
-        if not any(allowed(user.role, p) for p in perms):
-            raise HTTPException(403, "Not allowed for your role")
+        if not any(allowed(user, p) for p in perms):
+            raise HTTPException(403, "This is not in your permissions")
         return user
     return check
 
@@ -76,7 +76,7 @@ def login(body: LoginIn, s: Session = Depends(get_db)):
 @router.get("/auth/me")
 def me(user: m.User = Depends(current_user)):
     return {"username": user.username, "full_name": user.full_name, "role": user.role,
-            "must_change_password": user.must_change_password, "permissions": sorted(PERMS.get(user.role, set()))}
+            "must_change_password": user.must_change_password, "title": user.title, "permissions": sorted(perms_of(user))}
 
 
 class PasswordIn(BaseModel):
@@ -95,16 +95,29 @@ def change_password(body: PasswordIn, user: m.User = Depends(current_user), s: S
     return {"ok": True}
 
 
+def _clean_perms(perms: list[str] | None) -> list[str] | None:
+    if perms is None:
+        return None
+    if "*" in perms:
+        return ["*"]
+    if not set(perms) <= set(WORDS):
+        raise HTTPException(422, "Unknown permission")
+    return sorted(set(perms))
+
+
 class UserIn(BaseModel):
     username: str = Field(min_length=3, max_length=50)
-    full_name: str
-    role: str
+    full_name: str = Field(min_length=2, max_length=200)
+    role: str = "custom"
+    title: str | None = Field(None, max_length=100)
+    perms: list[str] | None = None  # the ticked list; empty: as the role
+    cards_off: list[str] | None = Field(None, max_length=50)
     temp_password: str = Field(min_length=10)
 
 
 @router.get("/users")
 def list_users(_: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
-    return [{"id": u.id, "username": u.username, "full_name": u.full_name, "role": u.role, "active": u.active}
+    return [{"id": u.id, "username": u.username, "full_name": u.full_name, "role": u.role, "active": u.active, "title": u.title, "perms": sorted(perms_of(u)), "cards_off": u.cards_off, "own": u.perms is not None}
             for u in s.scalars(select(m.User).order_by(m.User.username))]
 
 
@@ -116,10 +129,10 @@ def create_user(body: UserIn, admin: m.User = Depends(require("users.manage")), 
     if s.scalar(select(m.User).where(m.User.username == name)):
         raise HTTPException(409, "Username already used")
     u = m.User(username=name, full_name=body.full_name, role=body.role, password_hash=hash_password(body.temp_password),
-               must_change_password=True)
+               must_change_password=True, title=body.title or None, perms=_clean_perms(body.perms), cards_off=body.cards_off)
     s.add(u)
     s.flush()
-    audit(s, admin.username, "user", u.id, "create", after={"username": name, "role": body.role})
+    audit(s, admin.username, "user", u.id, "create", after={"username": name, "role": body.role, "title": u.title, "perms": u.perms})
     s.commit()
     return {"id": u.id, "username": u.username}
 
@@ -127,6 +140,10 @@ def create_user(body: UserIn, admin: m.User = Depends(require("users.manage")), 
 class UserPatch(BaseModel):
     role: str | None = None
     active: bool | None = None
+    full_name: str | None = Field(None, min_length=2, max_length=200)
+    title: str | None = Field(None, max_length=100)
+    perms: list[str] | None = None
+    cards_off: list[str] | None = Field(None, max_length=50)
 
 
 @router.patch("/users/{user_id}")
@@ -136,16 +153,28 @@ def update_user(user_id: int, body: UserPatch, admin: m.User = Depends(require("
         raise HTTPException(404, "No such user")
     if u.id == admin.id and body.role not in (None, u.role):
         raise HTTPException(422, "You cannot change your own role")
-    before = {"role": u.role, "active": u.active}
+    if u.id == admin.id and body.perms is not None:
+        raise HTTPException(422, "You cannot change your own permissions. Ask another admin.")
+    look = lambda: {"role": u.role, "active": u.active, "title": u.title, "perms": u.perms}
+    before = look()
+    if body.full_name:
+        u.full_name = body.full_name.strip()
+    if body.title is not None:
+        u.title = body.title.strip() or None
+    if body.cards_off is not None:
+        u.cards_off = body.cards_off
     if body.role is not None:
         if body.role not in ROLES:
             raise HTTPException(422, "Unknown role")
-        u.role = body.role
+        if body.role != u.role:
+            u.role, u.perms = body.role, None
+    if body.perms is not None:
+        u.perms = _clean_perms(body.perms)
     if body.active is not None:
         if u.id == admin.id and not body.active:
             raise HTTPException(422, "You cannot switch yourself off")
         u.active = body.active
-    audit(s, admin.username, "user", u.id, "update", before=before, after={"role": u.role, "active": u.active})
+    audit(s, admin.username, "user", u.id, "update", before=before, after=look())
     s.commit()
     return {"ok": True}
 

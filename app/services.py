@@ -331,19 +331,22 @@ def _apply_restart(s: Session, w: m.Waiver):
 
 
 def approve_waiver(s: Session, w: m.Waiver, approver: str, role: str):
-    if role not in ("treasurer", "general_secretary", "president"):
-        raise BillingError("Only the Treasurer, General Secretary or President can approve")
+    """`role`: "first", or "large" for a person who can also give the second approval of a large waive off."""
+    role = {"treasurer": "first", "general_secretary": "first", "president": "large"}.get(role, role)  # requests from before
+    if role not in ("first", "large"):
+        raise BillingError("You cannot approve waive offs")
     if w.status != "pending":
         raise BillingError(f"This request is already {w.status}")
     if approver == w.requested_by:
         raise BillingError("The person who prepared a request cannot approve it")
+    if w.approvers and approver not in w.approvers:
+        raise BillingError("This request was sent to another person for approval")
     if any(a.approver == approver for a in w.approvals):
         raise BillingError("Already approved by this person")
     w.approvals.append(m.WaiverApproval(approver=approver, role=role))
     s.flush()
-    roles = {a.role for a in w.approvals}
-    senior = bool(roles & {"treasurer", "general_secretary"})
-    ok = senior and ("president" in roles) if w.large else bool(roles)
+    done, large = {a.approver for a in w.approvals}, any(a.role in ("large", "president") for a in w.approvals)
+    ok = set(w.approvers) <= done if w.approvers else len(done) >= 2 and large if w.large else True
     audit(s, approver, "waiver", w.id, "approve", after={"role": role})
     if ok:
         if w.kind == "restart":
@@ -360,10 +363,10 @@ def approve_waiver(s: Session, w: m.Waiver, approver: str, role: str):
 
 
 def reject_waiver(s: Session, w: m.Waiver, who: str, role: str, note: str):
-    if role not in ("treasurer", "general_secretary", "president"):
-        raise BillingError("Only the Treasurer, General Secretary or President can refuse")
     if w.status != "pending":
         raise BillingError(f"This request is already {w.status}")
+    if w.approvers and who not in w.approvers:
+        raise BillingError("This request was sent to another person for approval")
     w.status, w.decided_note = "rejected", note
     audit(s, who, "waiver", w.id, "reject", after={"note": note})
 

@@ -2,16 +2,16 @@
 import hashlib
 import secrets
 import time
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from . import models as m
+from . import models as m, wishes
 from .api_desks import unsettled
 from .api_members import METHODS, get_member, today
 from .api_offers import KINDS, Upload, limits, running, save_picture
@@ -24,6 +24,7 @@ from .services import audit, next_number, outstanding, paid_up_to
 router = APIRouter()
 MANAGE = require("displays.manage")
 PARTS = {"events": 10, "offers": 8, "notices": 8, "sponsors": 6}
+WISH = {"joined": "Welcome to our new members", "birthdays": "Happy birthday", "weddings": "Happy wedding anniversary"}
 
 
 # ---- notices -------------------------------------------------------------
@@ -99,6 +100,15 @@ class DisplayIn(BaseModel):
     offers: Show = Show(seconds=8)
     notices: Show = Show(seconds=8)
     sponsors: Show = Show(seconds=6)
+    joined: Show = Show(on=False, seconds=8)  # new members
+    birthdays: Show = Show(on=False, seconds=8)
+    weddings: Show = Show(on=False, seconds=8)
+    joined_from: date | None = None  # empty: since the first day of last month
+    joined_to: date | None = None
+    wish_days: Literal["today", "week", "month", "dates"] = "today"
+    wish_from: date | None = None  # for "dates"
+    wish_to: date | None = None
+    wish_start: date | None = None  # nothing before this day
     venue: bool = True  # time and venue on event slides
     picture: bool = True
     sponsor: bool = True  # sponsor name on offer slides
@@ -108,6 +118,27 @@ class DisplayIn(BaseModel):
     width: int = Field(1920, ge=200, le=8000)
     height: int = Field(1080, ge=200, le=8000)
     turn: Literal[0, 90, 270] = 0  # for a TV that hangs on its side
+
+
+def _check_days(body: DisplayIn):
+    if body.wish_days == "dates" and (not body.wish_from or not body.wish_to or body.wish_to < body.wish_from):
+        raise HTTPException(422, "Choose the first and the last date of the birthdays and anniversaries")
+    if body.joined_from and body.joined_to and body.joined_to < body.joined_from:
+        raise HTTPException(422, "Check the joining dates")
+
+
+def _greeted(s: Session, c: dict) -> dict[str, list]:
+    """Who is on the screen now, for each kind of wish that is on."""
+    day, get = today(), lambda k: date.fromisoformat(c[k]) if c.get(k) else None
+    out = {}
+    if c["joined"]["on"]:
+        out["joined"] = wishes.joined(s, get("joined_from") or (day.replace(day=1) - timedelta(days=1)).replace(day=1), get("joined_to"))
+    if not get("wish_start") or get("wish_start") <= day:
+        on = wishes.days(c["wish_days"], day, get("wish_from"), get("wish_to"))
+        for part, what in (("birthdays", "birthday"), ("weddings", "wedding")):
+            if c[part]["on"]:
+                out[part] = wishes.find(s, what, on)
+    return out
 
 
 def has_picture(s: Session, id: int) -> bool:
@@ -125,7 +156,8 @@ def displays(user: m.User = Depends(MANAGE), s: Session = Depends(get_db)):
 
 @router.post("/displays", status_code=201)
 def add_display(body: DisplayIn, user: m.User = Depends(MANAGE), s: Session = Depends(get_db)):
-    d = m.Display(name=body.name, key=secrets.token_urlsafe(18), config=body.model_dump(exclude={"name"}))
+    _check_days(body)
+    d = m.Display(name=body.name, key=secrets.token_urlsafe(18), config=body.model_dump(mode="json", exclude={"name"}))
     s.add(d)
     s.flush()
     audit(s, user.username, "display", d.id, "add", after={"name": d.name})
@@ -138,8 +170,9 @@ def edit_display(display_id: int, body: DisplayIn, user: m.User = Depends(MANAGE
     d = s.get(m.Display, display_id)
     if d is None:
         raise HTTPException(404, "No such screen")
-    d.name, d.config = body.name, body.model_dump(exclude={"name"})
-    audit(s, user.username, "display", d.id, "edit", after=body.model_dump())
+    _check_days(body)
+    d.name, d.config = body.name, body.model_dump(mode="json", exclude={"name"})
+    audit(s, user.username, "display", d.id, "edit", after=body.model_dump(mode="json"))
     s.commit()
     return _display(s, d)
 
@@ -167,11 +200,11 @@ def background(display_id: int, body: Upload, user: m.User = Depends(MANAGE), s:
 
 @router.get("/public/slides/{key}")
 def slides(key: str, s: Session = Depends(get_db)):
-    """Only what everyone may see: public events, running offers, notices and sponsors."""
+    """Public events, running offers, notices and sponsors, and the wishes the admin switched on: only name and photo, never an age."""
     d = s.scalar(select(m.Display).where(m.Display.key == key))
     if d is None:
         raise HTTPException(404, "This screen was removed")
-    d.seen, day, c, out = int(time.time()), today(), d.config, []
+    d.seen, day, c, out = int(time.time()), today(), _display(s, d)["config"], []
     add = lambda part, **x: out.append({"kind": part, "seconds": c[part]["seconds"], **x})
     if c["events"]["on"]:
         have = _pictures(s, "event")
@@ -190,10 +223,33 @@ def slides(key: str, s: Session = Depends(get_db)):
         have = _pictures(s, "party")
         for p in _sponsors(s):
             add("sponsors", title=p.name, picture=f"/public/pictures/party/{p.id}" if p.id in have else None)
+    for part, rows in _greeted(s, c).items():
+        slots = ("family", "member") if part == "weddings" else ("member",)
+        ids = [p.id for p, _ in rows]
+        have = set(s.execute(select(m.Photo.member_id, m.Photo.slot).where(m.Photo.member_id.in_(ids), m.Photo.slot.in_(slots))).all()) if ids else set()
+        size = 1 if len(rows) <= 12 else 8  # a long list goes in groups, so it does not take the whole day
+        for i in range(0, len(rows), size):
+            people = []
+            for p, on in rows[i:i + size]:
+                slot = next((x for x in slots if (p.id, x) in have), None)
+                people.append({"name": p.name, "day": on, "picture": f"/public/slides/{key}/photo/{p.id}/{slot}" if slot else None})
+            add(part, title=WISH[part], people=people)
     s.commit()
     design = _display(s, d)
     return {"name": d.name, "slides": out, "background": f"{design['background']}?v={s.scalar(select(func.length(m.Picture.data)).where(m.Picture.kind == 'screen', m.Picture.owner_id == d.id))}" if design["background"] and design["config"]["look"] == "picture" else None,
             **{k: design["config"][k] for k in ("look", "shade", "layout", "width", "height", "turn")}}
+
+
+@router.get("/public/slides/{key}/photo/{member_id}/{slot}")
+def slide_photo(key: str, member_id: int, slot: Literal["member", "family"], s: Session = Depends(get_db)):
+    """The photo of someone who is on this screen now. For anybody else there is nothing here."""
+    d = s.scalar(select(m.Display).where(m.Display.key == key))
+    if d is None or not any(p.id == member_id for part, rows in _greeted(s, _display(s, d)["config"]).items() if part == "weddings" or slot == "member" for p, _ in rows):
+        raise HTTPException(404, "No picture")
+    row = s.get(m.Photo, (member_id, slot))
+    if row is None:
+        raise HTTPException(404, "No picture")
+    return Response(row.data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
 
 
 @router.get("/displays/sponsors")

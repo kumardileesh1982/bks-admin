@@ -1,5 +1,5 @@
 /* The second screen: the bill and receipt for a member, or the ExCom review. The staff window sends what to show; nothing is kept here. */
-const box = document.getElementById('s'), full = document.getElementById('fs'), line = new BroadcastChannel('bks-screen');
+const box = document.getElementById('s'), line = new BroadcastChannel('bks-screen');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, x => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[x]));
 const day = d => (d ? String(d).split('-').reverse().join('/') : '-');
 const money = v => Number(v).toFixed(3);
@@ -14,8 +14,10 @@ async function receipt(x, mine) {
   const shown = r.items ? r.vat : r.lines.length ? 0 : r.vat;
   box.className = 'bill';
   box.innerHTML = `<section><p class="mu">Receipt ${esc(r.receipt_no)} · ${day(r.date)}</p><h1>${esc(r.name)}</h1>${r.member_number ? `<p class="mu">Member ${esc(r.member_number)}</p>` : ''}${lines(rows, shown, r.net)}<p><b>Paid by ${esc(r.method_text)}</b>${x.notes.length ? '<br>' + x.notes.map(esc).join('<br>') : ''}</p></section>
-    ${r.kind === 'desk' ? '' : `<aside><img src="${base}/qr${t}" alt="QR of the receipt"><b>Scan to download your receipt</b><span>You can also take a photo of this screen.</span></aside>`}`;
+    ${r.kind === 'desk' && !r.details?.letterhead ? '' : `<aside><img src="${base}/qr${t}" alt="QR of the receipt"><b>Scan to download your receipt</b><span>You can also take a photo of this screen.</span></aside>`}`;
+  drop();
 }
+const drop = () => { box.style.animation = 'none'; void box.offsetWidth; box.style.animation = ''; };
 function review({data: d, parts: p, at, of}) {
   const f = (n, v) => (v ? `<div><span>${n}</span><b>${esc(v)}</b></div>` : ''), pic = (src, name) => (src ? `<img src="${src}" alt="">` : `<i>${esc(name.trim()[0] || '')}</i>`), late = Number(d.total_due) > 0;
   box.className = 'review';
@@ -32,10 +34,22 @@ line.onmessage = ({data: x}) => {
   if (x.type === 'bill') { box.className = 'bill'; box.innerHTML = `<section><p class="mu">Your bill</p><h1>${esc(x.name)}</h1><p class="mu">Member ${esc(x.number)}</p>${lines(x.lines, x.vat, x.total)}</section>`; }
   if (x.type === 'receipt') receipt(x, mine).catch(() => {});
   if (x.type === 'review') review(x);
-  if (x.type === 'bill' || x.type === 'receipt') timer = setTimeout(home, 240000);  // the next person does not see it
+  if (x.type === 'bill') drop();
+  if (x.type === 'bill' || x.type === 'receipt') timer = setTimeout(home, x.type === 'receipt' ? Number(saved('bks-screen-stay') || 60) * 1000 : 240000);  // the next person does not see it
 };
-full.onclick = () => document.documentElement.requestFullscreen?.().catch(() => {});
-document.onfullscreenchange = () => { full.hidden = !!document.fullscreenElement; };
+/* While nobody pays, the chosen hall screen plays here. The bill and the receipt come only from the staff window of this same computer and browser. */
+const saved = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+let playing = null;
+const idle = () => {
+  const url = saved('bks-screen-idle');
+  if (url === playing) return;
+  playing = url;
+  document.getElementById('idle')?.remove();
+  document.body.classList.toggle('playing', !!url);
+  if (url) document.body.prepend(Object.assign(document.createElement('iframe'), {id: 'idle', src: url, title: 'Slideshow'}));
+};
+addEventListener('storage', idle);
 setInterval(() => line.postMessage({type: 'alive'}), 5000);
 home();
+idle();
 line.postMessage({type: 'hello'});

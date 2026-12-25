@@ -54,12 +54,12 @@ export function shell(inner) {
   const onlyBadminton = can('badminton.view') && !can('members.view');
   root.innerHTML = `<header class="bar"><b>BKS Administration</b>
     <nav aria-label="Main">${link(true, '', 'Dashboard')}
-      ${group('People', link(can('members.view'), 'members', 'Members'), link(can('members.edit'), 'new', 'Add member'), link(seesDues(), 'dues', onlyBadminton ? 'Badminton' : 'Subscription dues'), link(can('waiver.request') || can('waiver.approve'), 'waivers', 'Waive off'), link(can('messages.send') || can('problems.answer') || admin, 'messages', 'Messages'), link(can('review.show'), 'review', 'ExCom review'))}
+      ${group('People', link(can('members.view'), 'members', 'Members'), link(can('members.edit'), 'new', 'Add member'), link(seesDues(), 'dues', onlyBadminton ? 'Badminton' : 'Subscription dues'), link(can('waiver.request') || can('waiver.approve') || can('waiver.approve_large'), 'waivers', 'Waive off'), link(can('messages.send') || can('problems.answer') || admin, 'messages', 'Messages'), link(can('review.show'), 'review', 'ExCom review'))}
       ${group('Money', link(can('payments.receive') || can('billing.view'), 'receipts', 'Payment receipts'), link(can('billing.view'), 'invoices', 'Invoices'), link(can('desks.receive'), 'desks', 'Desk payment'), link(can('vouchers.create') || can('reports.view'), 'vouchers', 'Vouchers'), link(can('ledgers.manage'), 'ledgers', 'Ledgers and banks'), link(can('tally.export'), 'tally', 'Tally export'))}
       ${group('Activities', link(can('events.manage') || can('events.view'), 'events', 'Events'), link(can('library.use'), 'library', 'Library'), link(can('offers.view'), 'offers', 'Privilege offers'), link(can('displays.manage'), 'screens', 'Screens and notices'), link(can('padasala.view'), 'padasala', 'Padasala'))}
       ${group('Entry', link(can('access.view'), 'access', 'Access control'), link(can('access.check'), 'gate', 'Gate check'))}
-      ${group('Admin', link(admin, 'staff', 'Staff logins'), link(admin, 'lists', 'Lists and forms'), link(admin, 'settings', 'Settings'), link(admin, 'import', 'Import'), link(admin, 'activity', 'Activity log'))}</nav>
-    <span>${esc(me.full_name)}<br>${esc(me.role.replaceAll('_', ' '))}</span>
+      ${group('Admin', link(admin, 'staff', 'Staff logins'), link(admin, 'lists', 'Lists and forms'), link(admin, 'settings', 'Settings'), link(admin, 'import', 'Import and export'), link(admin, 'activity', 'Activity log'))}</nav>
+    <span>${esc(me.full_name)}<br>${esc(me.title || (me.role === 'custom' ? '' : me.role.replaceAll('_', ' ')))}</span>
     <button id="pw">Change password</button><button id="out">Log out</button></header><main>${inner}</main>`;
   const page = location.hash.split('/')[1] || '';
   const at = {member: 'members', pay: 'members', details: 'members', waive: 'members', person: 'members', family: 'members', receive: 'receipts'}[page] || page;
@@ -277,13 +277,13 @@ async function draw() {
 async function detailsView(number) {
   const L = await lists();
   const tabs = {
-    Personal: ['member_number', 'title', 'name', 'cpr', 'old_member_number', 'date_joined', 'date_of_birth', 'blood_group', 'education', 'interests', 'proposed_by', 'seconded_by'],
+    Personal: ['member_number', 'title', 'name', 'cpr', 'old_member_number', 'date_joined', 'date_of_birth', 'blood_group', 'education', 'interests', 'proposed_by', 'seconded_by', 'date_of_wedding'],
     Contact: ['mobile', 'whatsapp', 'phone', 'email', 'address_bahrain', 'address_india', 'kerala_district', 'emergency_bahrain', 'emergency_india'],
     Work: ['profession', 'designation', 'company_name', 'other_clubs'],
     Vehicles: ['vehicles'],
   };
   const DISTRICTS = ['Alappuzha', 'Ernakulam', 'Idukki', 'Kannur', 'Kasaragod', 'Kollam', 'Kottayam', 'Kozhikode', 'Malappuram', 'Palakkad', 'Pathanamthitta', 'Thiruvananthapuram', 'Thrissur', 'Wayanad'];
-  const labels = {member_number: 'Member number', cpr: 'CPR', date_joined: 'Date joined', date_of_birth: 'Date of birth', education: 'Highest education',
+  const labels = {member_number: 'Member number', cpr: 'CPR', date_joined: 'Date joined', date_of_birth: 'Date of birth', date_of_wedding: 'Wedding date', education: 'Highest education',
     address_bahrain: 'Bahrain address', address_india: 'India address', emergency_bahrain: 'Emergency contact in Bahrain (name and number)',
     emergency_india: 'Emergency contact in India (name and number)', whatsapp: 'WhatsApp', company_name: 'Company',
     interests: 'Interests (separate with commas)', children: 'Children (names, separate with commas)', vehicles: 'Vehicle numbers (separate with commas)'};
@@ -379,17 +379,22 @@ async function fullMember(number) {
     };
   }
   const pics = await api(url + '/photos');
-  const slots = [['member', 'Member'], ['associate', 'Associate member'], ...people.map(p => ['f' + p.id, p.name])];
+  const slots = [['member', 'Member'], ['associate', 'Associate member'], ['family', 'Family photo'], ...people.map(p => ['f' + p.id, p.name])];
   box.insertAdjacentHTML('afterbegin', `<section class="card" style="margin-top:12px"><h2>Photos</h2><div id="ph"></div><div style="display:flex;flex-wrap:wrap;gap:16px">
     ${slots.map(([k, n]) => `<div style="width:150px">${pics[k] ? `<img src="${pics[k]}" alt="" style="width:150px;border-radius:8px">` : '<div class="mu">No photo</div>'}<div>${esc(n)}</div>${can('members.edit') ? `<input type="file" accept="image/*" data-slot="${k}" style="width:150px" aria-label="Photo of ${esc(n)}">` : ''}</div>`).join('')}</div></section>`);
   box.querySelectorAll('[data-slot]').forEach(input => { input.onchange = async () => {
     try {
-      await api(`${url}/photos/${input.dataset.slot}`, {method: 'PUT', body: {image: await shrink(input.files[0])}});
+      await api(`${url}/photos/${input.dataset.slot}`, {method: 'PUT', body: {image: await shrink(input.files[0], input.dataset.slot === 'family' ? 1000 : 600)}});
       route();
     } catch (e) { showError(box.querySelector('#ph'), e); }
   }; });
   if (can('messages.send') || can('payments.receive')) await remindBox(number, box);
   await oldPayments(number, box);
+  await wishesCard(number, box);
+  if (['payments.receive', 'billing.view', 'reports.view', 'members.edit'].some(can)) {
+    const past = await api(url + '/history');
+    box.insertAdjacentHTML('afterbegin', `<section class="card lib" style="margin-top:12px"><h2>Payment history</h2>${past.length ? `<details ${past.length > 5 ? '' : 'open'}><summary class="lnk">${past.length} payment${past.length > 1 ? 's' : ''}. Press a line to open the receipt</summary><div class="scroll" style="max-height:420px;overflow:auto"><table class="stack"><thead><tr><th>Date</th><th>Receipt</th><th>For</th><th>Paid by</th><th>Amount</th></tr></thead><tbody>${past.map(p => `<tr><td data-l="Date">${date(p.day)}</td><td data-l="Receipt"><a href="${esc(p.url)}" target="_blank" rel="noopener"><b>${esc(p.receipt_no)}</b></a>${p.returned ? ' <span class="tag er">Returned</span>' : ''}</td><td data-l="For">${esc(p.about)}${p.from ? `<div class="mu">${date(p.from)} to ${date(p.to)}</div>` : ''}</td><td data-l="Paid by">${esc(p.method)}</td><td data-l="Amount">${bd(p.amount)}</td></tr>`).join('')}</tbody></table></div></details>` : '<p class="mu">No payments yet.</p>'}</section>`);
+  }
   if (can('access.view')) await memberAccess(number, box);
   if (can('waiver.request')) box.insertAdjacentHTML('beforeend', `<p style="text-align:right"><a class="mu" href="#/waive/${encodeURIComponent(number)}">Request waive off</a></p>`);
   const b = box.querySelector('#sb');
@@ -399,9 +404,26 @@ async function fullMember(number) {
   };
 }
 
-async function shrink(file) {
+/* Birthday and wedding wishes on the hall screens and by message. */
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+async function wishesCard(number, box) {
+  const url = `/members/${encodeURIComponent(number)}/wishes`, w = await api(url), edit = can('members.edit'), [mm, dd] = (w.celebrate || '-').split('-');
+  box.insertAdjacentHTML('beforeend', `<section class="card lib" style="margin-top:12px" id="wsh"><h2>Birthday and wedding wishes</h2><p class="mu">Date of birth: ${date(w.date_of_birth)}. Wishes use this day, or the other day below.</p><fieldset ${edit ? '' : 'disabled'}><div class="fil"><div class="f"><label>Celebrates on (day)<select class="wd"><option value="">As the date of birth</option>${Array.from({length: 31}, (_, i) => `<option ${Number(dd) === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label></div><div class="f"><label>Month<select class="wm_"><option value="">-</option>${MONTHS.map((n, i) => `<option value="${i + 1}" ${Number(mm) === i + 1 ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div><div class="f"><label>Wedding date<input class="ww" type="date" value="${w.date_of_wedding || ''}"></label></div></div>
+    <label class="opt" style="border:0"><input type="checkbox" class="wn" ${w.no_wishes ? 'checked' : ''}>No wishes: do not show on the hall screens, and do not send greetings</label></fieldset><div class="wx"></div>${edit ? '<button class="p ws">Save wishes</button>' : ''}</section>`);
+  const card = box.querySelector('#wsh'), v = c => card.querySelector(c).value, two = x => String(x).padStart(2, '0');
+  if (edit) card.querySelector('.ws').onclick = async () => {
+    const out = card.querySelector('.wx');
+    try {
+      if (!v('.wd') !== !v('.wm_')) throw new Error('Choose both the day and the month');
+      await api(url, {method: 'PUT', body: {celebrate: v('.wd') ? `${two(v('.wm_'))}-${two(v('.wd'))}` : null, date_of_wedding: v('.ww') || null, no_wishes: card.querySelector('.wn').checked}});
+      out.innerHTML = '<div class="msg ok">Saved.</div>';
+    } catch (e) { showError(out, e); }
+  };
+}
+
+async function shrink(file, max = 600) {
   const pic = await createImageBitmap(file);
-  const scale = Math.min(1, 600 / Math.max(pic.width, pic.height));
+  const scale = Math.min(1, max / Math.max(pic.width, pic.height));
   const canvas = Object.assign(document.createElement('canvas'), {width: Math.round(pic.width * scale), height: Math.round(pic.height * scale)});
   canvas.getContext('2d').drawImage(pic, 0, 0, canvas.width, canvas.height);
   return canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
@@ -454,7 +476,8 @@ async function dataTools() {
   if (!card) return;
   const {live} = await api('/admin/test-mode');
   const box = document.createElement('div');
-  box.innerHTML = `<section class="card" style="margin-top:12px"><h2>Update members by Excel</h2>
+  box.innerHTML = `<section class="card" style="margin-top:12px"><h2>Export everything</h2><p class="mu">One Excel file with members, family, subscriptions, payments, invoices, vouchers, library and more. The photos are a separate file. Both hold personal details, so keep them safe.</p><button class="btn p" id="xa">All data in one Excel file</button> <button class="btn" id="xp_">All photos (zip)</button><div id="xr"></div></section>
+    <section class="card" style="margin-top:12px"><h2>Update members by Excel</h2>
     <button class="btn" id="dl">Download members</button><label class="f">Edited file<input type="file" id="uf" accept=".xlsx"></label>
     <button class="btn p" id="pv">Preview changes</button> <button class="btn p" id="ap" hidden>Confirm update</button><div id="ur"></div></section>
     ${live ? '' : `<section class="card" style="margin-top:12px"><h2>Start fresh, keep the members</h2><div class="mu">Clears test entries before the real start. Take a database backup first. This cannot be undone.</div><div id="fr"></div></section>
@@ -465,6 +488,11 @@ async function dataTools() {
   bulkPhotos(card);
   const el = id => box.querySelector('#' + id);
   const auth = {Authorization: 'Bearer ' + sessionStorage.getItem('t')};
+  for (const [id, path, name] of [['xa', 'all.xlsx', 'BKS all data.xlsx'], ['xp_', 'photos.zip', 'BKS photos.zip']]) el(id).onclick = async () => {
+    el(id).disabled = true; el('xr').innerHTML = '<p class="mu">Preparing the file. This can take a minute.</p>';
+    try { await download('/admin/export/' + path, name); el('xr').innerHTML = '<div class="msg ok">The file is in your downloads.</div>'; } catch (e) { showError(el('xr'), e); }
+    el(id).disabled = false;
+  };
   el('dl').onclick = async () => {
     const res = await fetch('/admin/members.xlsx', {headers: auth});
     if (!res.ok) return showError(el('ur'), new Error('Download failed'));

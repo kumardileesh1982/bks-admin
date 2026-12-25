@@ -30,7 +30,7 @@ LABELS = {"category": "Category", "main_member": "Main member", "member_number":
           "amount_due": "Amount due (BD)", "age": "Age", "spouse": "Spouse", "children": "Children", "vehicles": "Vehicles", "address_bahrain": "Bahrain address", "address_india": "India address",
           "emergency_bahrain": "Emergency contact Bahrain", "emergency_india": "Emergency contact India"}
 ORDER = ["category", "member_number", "main_member", "old_member_number", "title", "name", "status", "mobile", "whatsapp", "phone", "email", "subscriptions", "paid_up_to",
-         "months_due", "amount_due", "date_joined", "cpr", "date_of_birth", "age", "blood_group", "education", "profession", "designation", "company_name",
+         "months_due", "amount_due", "date_joined", "cpr", "date_of_birth", "date_of_wedding", "age", "blood_group", "education", "profession", "designation", "company_name",
          "address_bahrain", "address_india", "kerala_district", "spouse", "children", "associate_member", "vehicles", "interests", "other_clubs",
          "emergency_bahrain", "emergency_india", "proposed_by", "seconded_by"]
 assert set(ORDER) >= set(COLUMNS) | set(EXTRA)
@@ -162,7 +162,7 @@ def categories(user: m.User = Depends(require("members.view")), s: Session = Dep
 def find(body: Find, user: m.User = Depends(require("members.view")), s: Session = Depends(get_db)):
     if not set(body.pick) <= set(CATEGORIES):
         raise HTTPException(422, "Unknown filter")
-    cpr, size = allowed(user.role, "members.edit"), 50
+    cpr, size = allowed(user, "members.edit"), 50
     words = body.q.lower().split()[:8]
     rows = [x for x in _load(s, body.who) if _match(x, body, words, cpr)]
     if body.sort == "amount_due":
@@ -187,7 +187,7 @@ def _label(k: str) -> str:
 
 @router.get("/members/export-columns")
 def columns(user: m.User = Depends(require("members.export")), s: Session = Depends(get_db)):
-    return [{"key": k, "label": _label(k)} for k in ORDER if k != "cpr" or allowed(user.role, "members.edit")]
+    return [{"key": k, "label": _label(k)} for k in ORDER if k != "cpr" or allowed(user, "members.edit")]
 
 
 class Export(BaseModel):
@@ -197,7 +197,7 @@ class Export(BaseModel):
 
 @router.post("/members/export")
 def export(body: Export, user: m.User = Depends(require("members.export")), s: Session = Depends(get_db)):
-    keep = [k for k in ORDER if k in body.columns and (k != "cpr" or allowed(user.role, "members.edit"))]
+    keep = [k for k in ORDER if k in body.columns and (k != "cpr" or allowed(user, "members.edit"))]
     if not keep:
         raise HTTPException(422, "Choose at least one column")
     place = {n: i for i, n in enumerate(body.keys)}  # the order on the screen

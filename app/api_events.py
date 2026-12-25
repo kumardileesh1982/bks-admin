@@ -155,7 +155,7 @@ def event(event_id: int, user: m.User = Depends(VIEW), s: Session = Depends(get_
     passes = [{"id": p.id, "member_number": numbers.get(p.member_id), "answers": p.answers or {}, "name": p.name, "mobile": p.mobile, "persons": p.persons, "status": p.status, "code": p.code, "used": p.used, "vip": p.vip}
               for p in s.scalars(select(m.EventPass).where(m.EventPass.event_id == e.id).order_by(m.EventPass.name))]
     return {**_event(e, _counts(s, m.EventPass.event_id == e.id), s.get(m.Picture, ("event", e.id)) is not None), "passes": passes,
-            "bills": bills_for(s, m.Bill.event_id == e.id) if allowed(user.role, "billing.view") else []}
+            "bills": bills_for(s, m.Bill.event_id == e.id) if allowed(user, "billing.view") else []}
 
 
 @router.post("/events", status_code=201)

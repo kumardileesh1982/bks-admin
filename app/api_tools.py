@@ -21,7 +21,7 @@ from .services import accrue_all, add_subscription, audit, paid_up_to, set_membe
 router = APIRouter()
 FIELDS = [c for c in COLUMNS if c != "cpr"] + EXTRA
 HEADER = ["name", "member_number", "cpr"] + [f for f in FIELDS if f != "name"] + ["paid_till"]
-DATES = {"date_joined", "date_of_birth", "paid_till"}
+DATES = {"date_joined", "date_of_birth", "date_of_wedding", "paid_till"}
 
 
 def _membership(member):

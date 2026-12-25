@@ -3,7 +3,16 @@ const box = document.getElementById('s'), full = document.getElementById('fs'), 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, x => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[x]));
 const day = d => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
 let list = [], n = -1, gone = false, wait = false, timer;
+const md = d => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', {day: 'numeric', month: 'long'});
+/* Welcome, birthday and anniversary: one person large, or a group. Never a year or an age. */
+const wish = x => {
+  const face = p => (p.picture ? `<img src="${esc(p.picture)}" alt="">` : `<i>${esc(p.name.trim()[0] || '')}</i>`), on = p => (x.kind === 'joined' ? '' : `<span>${md(p.day)}</span>`);
+  box.className = 'slide wish' + (x.people.length > 1 ? ' many' : '') + (x.kind === 'weddings' ? ' pair' : '');
+  box.innerHTML = x.people.length > 1 ? `<h1>${esc(x.title)}</h1><div class="faces">${x.people.map(p => `<div>${face(p)}<b>${esc(p.name)}</b>${on(p)}</div>`).join('')}</div>`
+    : `<div class="faces"><div>${face(x.people[0])}</div></div><div><p class="kind">${esc(x.title)}</p><h1>${esc(x.people[0].name)}</h1><p>${on(x.people[0])}${x.kind === 'weddings' ? '<br>To you and your family' : ''}<br>Bahrain Keraleeya Samajam</p></div>`;
+};
 const show = x => {
+  if (x.people) { box.style.animation = 'none'; wish(x); void box.offsetWidth; box.style.animation = ''; return; }
   const pic = x.picture ? `<img class="pic" src="${esc(x.picture)}" alt="">` : '';
   box.className = 'slide' + (x.kind === 'sponsors' ? ' logo' : pic ? '' : ' no');
   box.style.animation = 'none'; void box.offsetWidth; box.style.animation = '';
@@ -43,14 +52,13 @@ window.addEventListener('resize', fit);
 const load = async () => {
   try {
     const res = await fetch('/public/slides/' + encodeURIComponent(key));
-    if (res.ok) { const x = await res.json(); list = x.slides; gone = false; dress(x); list.forEach(x => { if (x.picture) new Image().src = x.picture; }); }
+    if (res.ok) { const x = await res.json(); list = x.slides; gone = false; dress(x); list.forEach(x => { [x, ...(x.people || [])].forEach(y => { if (y.picture) new Image().src = y.picture; }); }); }
     else if (res.status === 404) { list = []; gone = true; }
   } catch (e) { /* no internet: go on with what is here */ }
   if (wait || !timer) next();
 };
 const awake = () => navigator.wakeLock?.request('screen').catch(() => {});
-full.onclick = () => { document.documentElement.requestFullscreen?.().catch(() => {}); awake(); };
-document.onfullscreenchange = () => { full.hidden = !!document.fullscreenElement; };
+full.addEventListener('click', awake);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) awake(); });
 const clock = () => { document.getElementById('t').textContent = new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bahrain'}); };
 setInterval(clock, 5000); setInterval(load, 60000);

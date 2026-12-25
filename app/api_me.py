@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import secrets
 import time
+from datetime import date
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
@@ -14,7 +15,8 @@ from .access_rules import MODES
 from .api_billing import accrue_contracts, bills_for
 from .api_events import form_link, form_of
 from .api_family import cards_link
-from .api_members import get_member, today
+from .api_members import Wishes, get_member, save_wishes, today, wishes_of
+from .api_office import SETTINGS
 from .api_offers import card_for
 from .api_photos import data_url
 from .api_screens import notices_now
@@ -119,9 +121,11 @@ def me(member: m.Member = Depends(signed_in), s: Session = Depends(get_db)):
     subs = [{"name": x.label, "paid_up_to": paid_up_to(x), "due": str(dues["by_subscription"][x.key]),
              "months": [{"start": p.start_date, "end": p.end_date, "balance": str(balance(p)), "charges": [{"name": c.charge_name, "amount": str(c.amount)} for c in p.lines if not c.waived],
                          "vat": str(p.vat)} for p in unpaid_periods(x) if p.start_date <= today()]} for x in member.subscriptions]
+    row = s.get(m.Setting, "app_receipts_from")
+    since = date.fromisoformat(row.value if row else SETTINGS["app_receipts_from"][1])
     receipts = [{"no": p.receipt_no, "date": p.paid_on, "amount": f"{p.amount:.3f}", "about": p.about,
                  "url": f"/static/receipt.html#no={p.receipt_no}&t={receipt_token(p.receipt_no)}"}
-                for p in s.scalars(select(m.Payment).where(m.Payment.member_id == member.id).order_by(m.Payment.id.desc()).limit(20))]
+                for p in s.scalars(select(m.Payment).where(m.Payment.member_id == member.id, m.Payment.paid_on >= since).order_by(m.Payment.id.desc()).limit(200))]
     cards = cards_link(member.member_number, m.User(username="member-app"), s)["url"]
     s.commit()
     accrue_contracts(s, today())
@@ -138,7 +142,7 @@ def me(member: m.Member = Depends(signed_in), s: Session = Depends(get_db)):
         select(m.Book, m.Loan).join(m.Loan, m.Loan.book_id == m.Book.id).where(m.Loan.member_id == member.id, m.Loan.returned_on.is_(None)).order_by(m.Loan.due_on))]
     problems = [{"day": p.day, "text": p.text, "answer": p.answer} for p in s.scalars(select(m.Problem).where(m.Problem.member_id == member.id).order_by(m.Problem.id.desc()).limit(5))]
     return {"name": member.name, "member_number": member.member_number, "total_due": str(dues["total"]), "books": books, "notices": notices_now(s), "problems": problems,
-            "as_of": today(), "photo": data_url(s, member.id, "member"),
+            "as_of": today(), "wishes": wishes_of(member), "receipts_from": since, "photo": data_url(s, member.id, "member"),
             "subscriptions": subs, "receipts": receipts, "cards": cards, "bills": bills, "events": events, "people": people}
 
 
@@ -149,6 +153,13 @@ def privilege_card(family_id: int | None = None, member: m.Member = Depends(sign
     if family_id and (family is None or family.member_id != member.id):
         raise HTTPException(404, "Not found")
     return card_for(s, member, family)
+
+
+@router.post("/member-app/wishes")
+def my_wishes(body: Wishes, member: m.Member = Depends(signed_in), s: Session = Depends(get_db)):
+    """The member chooses the day to celebrate, or no wishes at all."""
+    save_wishes(s, member, body, "member-app")
+    return {"ok": True}
 
 
 class Report(BaseModel):

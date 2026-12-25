@@ -158,7 +158,7 @@ def profile(family_id: int, user: m.User = Depends(require("members.view")), s: 
     s.commit()  # periods that have started are saved
     ok, note = card_allowed(s, f)
     out = {k: getattr(f, k) for k in ("id", "relation", "name", "date_of_birth", "exception_reason", *PROFILE)}
-    if out["cpr"] and not allowed(user.role, "members.edit"):
+    if out["cpr"] and not allowed(user, "members.edit"):
         out["cpr"] = "•••" + out["cpr"][-3:]
     return {**out, "card_ok": ok, "card_note": note, "member_number": member.member_number, "member_name": member.name, "status": member.status, "photo": data_url(s, member.id, f"f{f.id}"),
             "subscriptions": subs, "can_take": types, "total_due": f"{sum((Decimal(x['due_now']) for x in subs), Decimal(0)):.3f}"}

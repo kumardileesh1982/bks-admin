@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from . import mailer, messaging as g, models as m
+from . import mailer, messaging as g, models as m, whatsapp
 from .api_members import get_member, today
 from .api_receipts import token as receipt_token
 from .auth import require, require_any
@@ -28,6 +28,7 @@ def send_now():
     try:
         with SessionLocal() as s:
             g.send_waiting(s, today())
+            g.send_whatsapp(s, today())
     except Exception:
         g.logging.exception("Messages")
 
@@ -37,7 +38,7 @@ def send_now():
 def overview(months: int = 1, user: m.User = Depends(SEND), s: Session = Depends(get_db)):
     day = today()
     x, limit, used = g.to_remind(s, day, max(months, 1)), g.number(s, "msg_email_limit"), g.sent_today(s, "email", day)
-    waiting = s.scalar(select(func.count()).select_from(m.Message).where(m.Message.kind == "due", m.Message.status == "queued"))
+    waiting = s.scalar(select(func.count()).select_from(m.Message).where(m.Message.kind == "due", m.Message.status == "queued", m.Message.channel == "email"))
     plan, left, room = [], waiting + len(x["ready"]), max(limit - used, 0)
     for i in range(60):
         if left <= 0:
@@ -45,9 +46,12 @@ def overview(months: int = 1, user: m.User = Depends(SEND), s: Session = Depends
         if room:
             plan.append({"day": day + timedelta(days=i), "count": min(left, room)})
         left, room = left - room, limit
-    error = s.get(m.Setting, "msg_error")
+    error, wa_error = s.get(m.Setting, "msg_error"), s.get(m.Setting, "wa_error")
+    wa_on = whatsapp.ready() and g.number(s, "msg_whatsapp_on") and g.number(s, "msg_wa_due")
     return {"ready": len(x["ready"]), "no_email": x["no_email"][:300], "no_email_count": len(x["no_email"]), "recent": x["recent"], "waiting": waiting, "plan": plan,
             "sent_today": used, "limit": limit, "email_ready": mailer.ready(), "sms_ready": g.sms_ready(), "error": error.value if error and error.value else None,
+            "wa": {"ready": whatsapp.ready(), "on": bool(wa_on), "people": len(x["whatsapp"]), "error": wa_error.value if wa_error and wa_error.value else None, "limit": g.number(s, "msg_whatsapp_limit"),
+                   "waiting": s.scalar(select(func.count()).select_from(m.Message).where(m.Message.channel == "whatsapp", m.Message.status == "queued"))},
             "whatsapp_today": g.sent_today(s, "whatsapp", day), "settings": {k: g.number(s, k) for k in g.SETTINGS}, "profile": len(g.profile_ready(s, day)),
             "profile_waiting": s.scalar(select(func.count()).select_from(m.Message).where(m.Message.kind == "profile", m.Message.status == "queued"))}
 
@@ -55,7 +59,47 @@ def overview(months: int = 1, user: m.User = Depends(SEND), s: Session = Depends
 @router.get("/messages/settings")
 def settings(user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
     return {"settings": [{"key": k, "label": label, "value": g.number(s, k), "low": low, "high": high} for k, (label, _, low, high) in g.SETTINGS.items()],
-            "texts": [{"key": k, "label": g.TEXTS[k][0], "subject": g.words(s, k)[0], "body": g.words(s, k)[1]} for k in g.TEXTS]}
+            "texts": [{"key": k, "label": g.TEXTS[k][0], "subject": g.words(s, k)[0], "body": g.words(s, k)[1]} for k in g.TEXTS],
+            "whatsapp": {"ready": whatsapp.ready(), "language": g.template(s, "due")[1], "templates": [{"kind": k, "label": v[0], "name": g.template(s, k)[0], "text": v[3]} for k, v in whatsapp.TEMPLATES.items()]}}
+
+
+class Templates(BaseModel):
+    language: str = Field(pattern=r"^[a-z]{2}(_[A-Z]{2})?$")
+    names: dict[str, str]
+
+
+@router.put("/messages/whatsapp")
+def save_templates(body: Templates, user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
+    """The names of the templates as they were approved in the WhatsApp Manager."""
+    for k, v in body.names.items():
+        if k not in whatsapp.TEMPLATES or not g.re.fullmatch(r"[a-z0-9_]{1,150}", v):
+            raise HTTPException(422, "A template name has only small letters, numbers and _")
+        s.merge(m.Setting(key="wa_name:" + k, value=v))
+    s.merge(m.Setting(key="wa_lang", value=body.language))
+    s.merge(m.Setting(key="wa_retry", value="0"))
+    audit(s, user.username, "message", 0, "whatsapp_templates", after=body.names)
+    s.commit()
+    return {"ok": True}
+
+
+class WaTest(BaseModel):
+    kind: str
+    to: str = Field(max_length=30)
+
+
+@router.post("/messages/whatsapp/test")
+def test_whatsapp(body: WaTest, user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
+    if body.kind not in whatsapp.TEMPLATES or not (to := g.phone(body.to)):
+        raise HTTPException(422, "Write a correct mobile number with the country code")
+    if not whatsapp.ready():
+        raise HTTPException(409, "WhatsApp is not set up yet. Add WHATSAPP_TOKEN and WHATSAPP_PHONE_ID in Render.")
+    try:
+        whatsapp.send(to, *g.template(s, body.kind), [SAMPLE[k] for k in whatsapp.TEMPLATES[body.kind][2]])
+    except (whatsapp.Stop, whatsapp.Refused) as e:
+        raise HTTPException(502, f"WhatsApp answered: {e}")
+    s.add(m.Message(channel="whatsapp", kind="test", to=to, status="sent", note="By the system", created=today(), sent_day=today(), created_by=user.username))
+    s.commit()
+    return {"ok": True}
 
 
 @router.put("/messages/settings")
@@ -119,9 +163,10 @@ class Start(BaseModel):
 
 @router.post("/messages/reminders")
 def start(body: Start, request: Request, tasks: BackgroundTasks, user: m.User = Depends(SEND), s: Session = Depends(get_db)):
-    if not mailer.ready():
+    wa = whatsapp.ready() and g.number(s, "msg_whatsapp_on") and g.number(s, "msg_wa_due")
+    if not mailer.ready() and not wa:
         raise HTTPException(409, "Email is not set up yet. Ask the admin to add the BKS mail account in Render.")
-    if not g.number(s, "msg_email_on"):
+    if not g.number(s, "msg_email_on") and not wa:
         raise HTTPException(409, "Email is switched off in the settings")
     if not g.number(s, "msg_due_on"):
         raise HTTPException(409, "Due reminders are switched off in the settings")
@@ -129,6 +174,7 @@ def start(body: Start, request: Request, tasks: BackgroundTasks, user: m.User = 
     n = g.start_reminders(s, today(), body.months, user.username)
     s.merge(m.Setting(key="msg_pause", value="0"))
     s.merge(m.Setting(key="msg_retry", value="0"))
+    s.merge(m.Setting(key="wa_retry", value="0"))
     audit(s, user.username, "message", 0, "reminders", after={"members": n, "months": body.months})
     s.commit()
     tasks.add_task(send_now)
@@ -176,7 +222,7 @@ def log(status: str = "", kind: str = "", user: m.User = Depends(SEND), s: Sessi
 @router.get("/messages/channels")
 def channels(user: m.User = Depends(require_any("messages.send", "payments.receive", "desks.receive")), s: Session = Depends(get_db)):
     on = lambda c: bool(g.number(s, f"msg_{c}_on"))
-    return {"email": on("email") and mailer.ready(), "whatsapp": on("whatsapp"), "sms": on("sms") and g.sms_ready()}
+    return {"email": on("email") and mailer.ready(), "whatsapp": on("whatsapp"), "whatsapp_api": whatsapp.ready(), "sms": on("sms") and g.sms_ready()}
 
 
 # ---- one person ----------------------------------------------------------
@@ -185,7 +231,7 @@ class One(BaseModel):
     to: str | None = Field(None, max_length=200)
 
 
-def _deliver(s: Session, body: One, kind: str, email: str | None, mobile: str | None, member_id: int | None, subject: str, text: str, user: m.User, tasks: BackgroundTasks) -> dict:
+def _deliver(s: Session, body: One, kind: str, email: str | None, mobile: str | None, member_id: int | None, subject: str, text: str, user: m.User, tasks: BackgroundTasks, values: dict) -> dict:
     """Email goes to the queue, SMS to the provider, and WhatsApp opens for the staff to press send."""
     day = today()
     if not g.number(s, f"msg_{body.channel}_on"):
@@ -207,6 +253,12 @@ def _deliver(s: Session, body: One, kind: str, email: str | None, mobile: str | 
     if body.channel == "whatsapp":
         if g.sent_today(s, "whatsapp", day) >= g.number(s, "msg_whatsapp_limit"):
             raise HTTPException(409, "Today's WhatsApp limit is reached. This keeps the BKS number from being blocked.")
+        if whatsapp.ready():
+            g.queue_whatsapp(s, "due" if kind == "due_one" else kind, to, values, user.username, member_id, day, always=True)
+            s.merge(m.Setting(key="wa_retry", value="0"))
+            s.commit()
+            tasks.add_task(send_now)
+            return {"sent": to}
         s.add(x)
         s.commit()
         return {"open": g.whatsapp_link(to, text)}
@@ -228,7 +280,7 @@ def remind(member_number: str, body: One, tasks: BackgroundTasks, user: m.User =
     x = g.owing(s, today()).get(member_number)
     if x is None:
         raise HTTPException(409, "Nothing is due for this member")
-    return _deliver(s, body, "due_one", member.email, member.whatsapp or member.mobile, member.id, *g.write(s, "due", g.due_values(member_number, x)), user, tasks)
+    return _deliver(s, body, "due_one", member.email, member.whatsapp or member.mobile, member.id, *g.write(s, "due", g.due_values(member_number, x)), user, tasks, g.due_values(member_number, x))
 
 
 def receipt_values(s: Session, p: m.Payment) -> tuple[dict, m.Member | None, m.Party | None]:
@@ -246,11 +298,17 @@ def send_receipt(no: str, body: One, request: Request, tasks: BackgroundTasks, u
     values, member, party = receipt_values(s, p)
     who = member or party
     return _deliver(s, body, "receipt", who.email if who else None, (member.whatsapp or member.mobile) if member else party.mobile if party else None, member.id if member else None,
-                    *g.write(s, "receipt", values), user, tasks)
+                    *g.write(s, "receipt", values), user, tasks, values)
 
 
 def after_payment(s: Session, p: m.Payment, request: Request, tasks: BackgroundTasks, who: str) -> str | None:
-    """When the admin switched it on: the receipt goes by email without asking."""
+    """When the admin switched it on: the receipt goes by email, or by WhatsApp, without asking."""
+    if whatsapp.ready() and g.number(s, "msg_wa_receipt"):
+        _remember_site(request, s)
+        values, member, party = receipt_values(s, p)
+        if g.queue_whatsapp(s, "receipt", (member.whatsapp or member.mobile) if member else party.mobile if party else None, values, who, member.id if member else None, today()):
+            tasks.add_task(send_now)
+        s.commit()
     if not (g.number(s, "msg_receipt_auto") and g.number(s, "msg_email_on") and mailer.ready()):
         return None
     _remember_site(request, s)
@@ -265,6 +323,9 @@ def after_payment(s: Session, p: m.Payment, request: Request, tasks: BackgroundT
 
 
 def after_join(s: Session, member: m.Member, request: Request, tasks: BackgroundTasks, who: str):
+    if g.queue_whatsapp(s, "welcome", member.whatsapp or member.mobile, {"name": member.name, "number": member.member_number}, who, member.id, today()):
+        s.commit()
+        tasks.add_task(send_now)
     if g.number(s, "msg_welcome_auto") and g.number(s, "msg_email_on") and mailer.ready() and g.re.fullmatch(EMAIL, (member.email or "").strip()):
         _remember_site(request, s)
         g.queue(s, "welcome", member.email.strip(), who, member.id, today(), *g.write(s, "welcome", {"name": member.name, "number": member.member_number, "link": g.site(s) + "/app"}))

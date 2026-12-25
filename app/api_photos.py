@@ -29,13 +29,13 @@ def photos(member_number: str, user: m.User = Depends(require("members.view")), 
 
 
 class Upload(BaseModel):
-    image: str = Field(max_length=450_000)  # base64 of a JPEG
+    image: str = Field(max_length=900_000)  # base64 of a JPEG
 
 
 @router.put("/members/{member_number}/photos/{slot}")
 def save(member_number: str, slot: str, body: Upload, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
     member = get_member(s, member_number)
-    if slot not in ("member", "associate"):
+    if slot not in ("member", "associate", "family"):
         f = slot[1:].isdigit() and slot[0] == "f" and s.get(m.FamilyMember, int(slot[1:]))
         if not f or f.member_id != member.id:
             raise HTTPException(422, "Unknown photo type")
