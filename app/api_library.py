@@ -16,6 +16,7 @@ from .api_members import get_member, today
 from .auth import require
 from .deps import get_db
 from .importer import _txt
+from .upload_format import pick
 from .services import BillingError, add_subscription, audit, correct_paid_up_to, paid_up_to
 
 router = APIRouter()
@@ -24,7 +25,7 @@ router = APIRouter()
 @router.post("/library/import")
 def import_books(file: UploadFile = File(...), user: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
     try:
-        rows = load_workbook(BytesIO(file.file.read(20 * 1024 * 1024)), read_only=True, data_only=True).active.iter_rows(values_only=True)
+        rows = pick(load_workbook(BytesIO(file.file.read(20 * 1024 * 1024)), read_only=True, data_only=True), "books").iter_rows(values_only=True)
         head = [str(c).strip().lower() for c in next(rows)]
     except Exception:
         raise HTTPException(422, "This is not an Excel (.xlsx) file")

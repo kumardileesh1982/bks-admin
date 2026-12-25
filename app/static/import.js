@@ -1,5 +1,5 @@
 /* Import from Excel with a window to match the columns of the file with the fields of this system. */
-import { api, can, esc, shell } from './app.js';
+import { api, can, download, esc, shell } from './app.js';
 import { $, BD, D, field, options, press, sure, table, val } from './ui.js';
 
 const send = async (path, form) => {
@@ -9,8 +9,9 @@ const send = async (path, form) => {
 };
 export async function importView() {
   const kinds = await api('/admin/import/kinds');
-  shell(`<div class="lib"><h1>Import</h1><p class="mu">From the old software or any Excel file. You match the columns, see a preview, and only then save.</p><section class="card" id="imp">
+  shell(`<div class="lib"><h1>Import</h1><p class="mu">From the old software or any Excel file. You match the columns, see a preview, and only then save.</p><section class="card"><h2>Excel format</h2><p class="mu">One file with a sheet for members, family, old payments, account receipts, library books and library transactions, and a guide with examples.</p><button id="fmt">Download the Excel format</button><div id="fme"></div></section><section class="card" id="imp">
     <h2>1. The file</h2><div class="fil">${field('ik', 'What is in the file', `<select id="ik">${options(kinds.map(k => [k.kind, k.label]))}</select>`)}${field('if_', 'Excel or CSV file', '<input id="if_" type="file" accept=".xlsx,.csv">')}<button class="p" id="ir">Read the file</button></div><div id="ie"></div><div id="im"></div></section></div>`);
+  $('fmt').onclick = () => press($('fmt'), 'fme', () => download('/admin/import/format.xlsx', 'BKS upload format.xlsx'));
   $('ik').onchange = () => { $('im').innerHTML = ''; }; $('if_').onchange = $('ik').onchange;
   $('ir').onclick = () => press($('ir'), 'ie', async () => {
     if (!$('if_').files[0]) throw new Error('Choose the file first');

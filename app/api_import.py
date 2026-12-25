@@ -1,4 +1,4 @@
-"""Import from Excel or CSV with a window to match the columns. For members, spouses and children, and payments of the old software.
+"""Import from Excel or CSV with a window to match the columns. For members, spouses and children, payments of the old software, account receipts and library loans.
 
 The file is sent twice: first to read the headings, then with the chosen matching, as a preview or for real. Nothing is kept in between.
 Only the columns that were matched are changed, and an empty cell never removes anything.
@@ -7,10 +7,10 @@ import csv
 import json
 import re
 from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from io import BytesIO, StringIO
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -22,7 +22,9 @@ from .api_members import today
 from .auth import require
 from .deps import get_db
 from .importer import _txt, blood_group, headings, normalize_phone, parse_date
+from .pay import METHODS
 from .services import BillingError, add_subscription, audit, correct_paid_up_to, paid_up_to
+from .upload_format import pick, workbook
 
 router = APIRouter(prefix="/admin/import")
 ADMIN = require("users.manage")
@@ -40,8 +42,14 @@ FAMILY = {"member_number": "Main member number", "old_member_number": "Main memb
           "company_name": "Company", "school": "School", "interests": "Areas of interest"}
 PAYMENTS = {"member_number": "Member number", "old_member_number": "Old member number", "member_cpr": "Member CPR", "number": "Invoice or receipt number", "invoice_date": "Invoice date", "paid_on": "Payment date",
             "amount": "Amount", "method": "Payment method", "about": "Details", "paid_till": "Paid up to"}
+RECEIPTS = {"number": "Receipt number", "paid_on": "Receipt date", "name": "Received from", "member_number": "Member number", "ledger": "Ledger", "about": "On account of", "amount": "Amount",
+            "vat": "VAT percent inside the amount", "method": "Payment method", "bank": "Bank account", "reference": "Reference number"}
+LOANS = {"barcode": "Barcode", "book_no": "Book number", "member_number": "Member number", "old_member_number": "Old member number", "member_cpr": "Member CPR", "guest_mobile": "Guest mobile",
+         "issued_on": "Issued date", "due_on": "Due date", "returned_on": "Returned date"}
 KINDS = {"members": ("Members (with spouse and children in the same row, if any)", MEMBER, ["member_number"]), "family": ("Spouses and children", FAMILY, ["name"]),
-         "payments": ("Old payments and invoice dates", PAYMENTS, ["number"])}
+         "payments": ("Old payments and invoice dates", PAYMENTS, ["number"]),
+         "receipts": ("Account receipts, not membership (counted in the accounts)", RECEIPTS, ["number", "paid_on", "name", "ledger", "about", "amount", "method"]),
+         "loans": ("Library transactions (books issued and returned)", LOANS, ["issued_on"])}
 # Headings seen in the Odoo and Jotform files, in small letters, for the first guess.
 GUESS = {"members": {"member number": "member_number", "membership number": "member_number", "membership no": "member_number", "member no": "member_number", "old member number": "old_member_number", "old membership number": "old_member_number",
                      "member title": "title", "cpr no": "cpr", "cpr no.": "cpr", "cpr number": "cpr", "flat": "address_bahrain", "address": "address_bahrain", "india address": "address_india", "field of employment": "profession", "company name": "company_name",
@@ -51,10 +59,12 @@ GUESS = {"members": {"member number": "member_number", "membership number": "mem
          "family": {"member number": "member_number", "main member": "member_number", "membership number": "member_number", "parent": "member_number", "relationship": "relation", "relation type": "relation", "date of birth": "dob", "birthday": "dob", "cpr no.": "cpr",
                     "cpr no": "cpr", "blood group": "blood", "company": "company_name", "family member": "name", "family name": "name", "school name": "school"},
          "payments": {"member number": "member_number", "membership number": "member_number", "invoice number": "number", "receipt number": "number", "number": "number", "invoice/bill date": "invoice_date", "invoice date": "invoice_date", "payment date": "paid_on",
-                      "date": "paid_on", "total": "amount", "amount total": "amount", "total signed": "amount", "journal": "method", "payment method": "method", "last membership date": "paid_till", "paid till": "paid_till", "description": "about", "reference": "about"}}
+                      "date": "paid_on", "total": "amount", "amount total": "amount", "total signed": "amount", "journal": "method", "payment method": "method", "last membership date": "paid_till", "paid till": "paid_till", "description": "about", "reference": "about"},
+         "receipts": {"number": "number", "date": "paid_on", "payment date": "paid_on", "customer": "name", "partner": "name", "payer": "name", "description": "about", "total": "amount", "journal": "method", "vat": "vat"},
+         "loans": {"member": "member_number", "membership number": "member_number", "book no": "book_no", "book no.": "book_no", "issue date": "issued_on", "return date": "returned_on"}}
 
 
-def _read(file: UploadFile) -> tuple[list[str], list[tuple]]:
+def _read(file: UploadFile, kind: str) -> tuple[list[str], list[tuple]]:
     raw = file.file.read(20 * 1024 * 1024)
     try:
         if (file.filename or "").lower().endswith(".csv"):
@@ -64,12 +74,12 @@ def _read(file: UploadFile) -> tuple[list[str], list[tuple]]:
                 text = raw.decode("cp1252")
             rows = [tuple(r) for r in csv.reader(StringIO(text))]
         else:
-            rows = list(load_workbook(BytesIO(raw), read_only=True, data_only=True).active.iter_rows(values_only=True))
+            rows = list(pick(load_workbook(BytesIO(raw), read_only=True, data_only=True), kind).iter_rows(values_only=True))
     except Exception:
         raise HTTPException(422, "This is not an Excel (.xlsx) or CSV file")
     rows = [r for r in rows if any(_txt(c) for c in r)]
     if len(rows) < 2:
-        raise HTTPException(422, "The file is empty")
+        raise HTTPException(422, "There is nothing to import in this sheet. Fill it from row 2.")
     return headings(rows[0]), rows[1:]
 
 
@@ -97,11 +107,17 @@ def kinds(user: m.User = Depends(ADMIN)):
     return [{"kind": k, "label": v[0]} for k, v in KINDS.items()]
 
 
+@router.get("/format.xlsx")
+def format_file(user: m.User = Depends(ADMIN)):
+    """An empty file with the right headings, a sheet for each kind, and a guide."""
+    return Response(workbook(KINDS), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @router.post("/read")
 def read(kind: str = Form(...), file: UploadFile = File(...), user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
     if kind not in KINDS:
         raise HTTPException(422, "Unknown kind")
-    heads, rows = _read(file)
+    heads, rows = _read(file, kind)
     sample = {h: next((str(_txt(r[i])) for r in rows[:200] if i < len(r) and _txt(r[i])), "") for i, h in enumerate(heads) if h}
     return {"rows": len(rows), "headings": [h for h in heads if h], "sample": {k: v[:60] for k, v in sample.items()}, "fields": [{"key": k, "label": v} for k, v in KINDS[kind][1].items()],
             "guess": _guess(kind, heads), "required": KINDS[kind][2]}
@@ -350,12 +366,116 @@ def _payments(w: Work, rows: list[tuple[int, dict]]):
             w.paid_till(x, *till[x.id])
 
 
+def _amount(text: str | None) -> Decimal | None:
+    try:
+        v = Decimal((text or "").upper().replace("BD", "").replace(",", "").strip()).quantize(Decimal("0.001"))
+        return v if 0 < v <= 1_000_000 else None
+    except InvalidOperation:
+        return None
+
+
+def _receipts(w: Work, rows: list[tuple[int, dict]]):
+    """Real receipts of the accounts, with their own old numbers. A saved receipt is never changed, so a row that is already here is left out."""
+    s = w.s
+    have = set(s.scalars(select(m.Payment.receipt_no)))
+    ledgers = {x.name.lower(): x for x in s.scalars(select(m.Ledger).where(m.Ledger.active))}
+    parties = {x.name.lower(): x.id for x in s.scalars(select(m.Party))}
+    ways = {**{k: k for k in METHODS}, **{v.lower(): k for k, v in METHODS.items()}, "benefit pay": "benefitpay", "benefit": "benefitpay", "transfer": "bank", "check": "cheque"}
+    for i, r in rows:
+        number, name, about, day, amount = (r.get("number") or "").replace("/", "-"), r.get("name"), r.get("about"), parse_date(r.get("paid_on")), _amount(r.get("amount"))
+        ledger, bank = ledgers.get((r.get("ledger") or "").lower()), ledgers.get((r.get("bank") or "").lower())
+        way, vat = ways.get((r.get("method") or "").lower()), {None: 0, "0": 0, "0%": 0, "10": 10, "10%": 10, "0.1": 10}.get(r.get("vat"))
+        member = w.member(r) if r.get("member_number") else None
+        why = ("no receipt number" if not number else f"{number}: already saved, or twice in the file" if number in have else
+               f"{number}: the number is too long, or starts with BKS-, which only this system gives" if len(number) > 27 or number.upper().startswith(("BKS-", "DSK-")) else
+               f"{number}: write who paid and what it is for" if not name or not about else f"{number}: the date is not understood, or is after today" if day is None or day > today() else
+               f"{number}: the amount is not understood" if amount is None else f"{number}: VAT must be 0 or 10" if vat is None else
+               f"{number}: the payment method must be {', '.join(METHODS.values())}" if way is None else
+               f"{number}: ledger {r.get('ledger')} is not in Ledgers and banks" if ledger is None or ledger.kind not in ("income", "other") else
+               f"{number}: bank account {r['bank']} is not in Ledgers and banks" if r.get("bank") and (bank is None or bank.kind != "bank") else
+               f"{number}: member {r['member_number']} is not found" if r.get("member_number") and member is None else None)
+        if why or w.mode == "update":
+            w.wrong(i, why or f"{number}: saved receipts are not changed. Choose Only add new records.")
+            continue
+        have.add(number)
+        party = None if member else parties.get(name.lower())
+        p = m.Payment(kind="general", receipt_no=number, paid_on=day, payer_name=(member.name if member else name)[:200], member_id=member.id if member else None, party_id=party, about=about[:300], amount=amount,
+                      vat=(amount * vat / (100 + vat)).quantize(Decimal("0.001"), ROUND_HALF_UP), method=way, account_id=bank.id if bank and way != "cash" else None, ledger_id=ledger.id,
+                      reference=(r.get("reference") or "")[:100] or None, created_by=w.user.username)
+        s.add(p)
+        s.flush()
+        audit(s, w.user.username, "payment", p.id, "import", after={"number": number, "payer": p.payer_name, "amount": str(amount)})
+        w.created += 1
+        w.note(p.payer_name, f"Receipt {number}, {day:%d/%m/%Y}", "", f"BD {amount:.3f}")
+
+
+def _loans(w: Work, rows: list[tuple[int, dict]]):
+    """Books that were issued before. An open row puts the book out; a row with a returned date is only history."""
+    s = w.s
+    books, by_no = {}, {}
+    for b in s.scalars(select(m.Book)):
+        books[b.barcode] = b
+        if b.book_no:
+            by_no.setdefault(b.book_no.lower(), []).append(b)
+    guests = {re.sub(r"\D", "", g.mobile)[-8:]: g for g in s.scalars(select(m.LibraryGuest))}
+    have, out = {}, {}
+    for l in s.scalars(select(m.Loan)):
+        have[(l.book_id, l.member_id, l.guest_id, l.issued_on)] = l
+        if l.returned_on is None:
+            out[l.book_id] = l
+    row = s.get(m.Setting, "library_days")
+    days = int(row.value) if row else 14
+    for i, r in rows:
+        same = by_no.get((r.get("book_no") or "").lower(), [])
+        b = books.get(r["barcode"]) if r.get("barcode") else same[0] if len(same) == 1 else None
+        if b is None:
+            w.wrong(i, f"{len(same)} copies have the book number {r['book_no']}. Write the barcode." if len(same) > 1 else f"the book {r.get('barcode') or r.get('book_no') or ''} is not found")
+            continue
+        member = w.member(r)
+        guest = guests.get(re.sub(r"\D", "", r["guest_mobile"])[-8:]) if member is None and r.get("guest_mobile") else None
+        if member is None and guest is None:
+            w.wrong(i, f"{b.name}: the member or guest is not found")
+            continue
+        day, due, back = (parse_date(r.get(k)) for k in ("issued_on", "due_on", "returned_on"))
+        if day is None or day > today() or any(r.get(k) and v is None for k, v in (("due_on", due), ("returned_on", back))) or due and due < day or back and not day <= back <= today():
+            w.wrong(i, f"{b.name}: check the dates")
+            continue
+        who = member.name if member else guest.name
+        key = (b.id, member.id if member else None, guest.id if guest else None, day)
+        old = have.get(key)
+        if old is not None:
+            if w.mode == "add":
+                continue
+            changed = False
+            if back and old.returned_on is None:
+                w.note(who, f"{b.name}, returned", "", back)
+                old.returned_on, b.issued, changed = back, False, True
+                out.pop(b.id, None)
+            if due and due != old.due_on:
+                w.note(who, f"{b.name}, due date", old.due_on, due)
+                old.due_on, changed = due, True
+            w.updated += changed
+            continue
+        if w.mode == "update":
+            w.wrong(i, f"{b.name}: this issue is not in the system yet")
+            continue
+        if back is None and b.id in out:
+            w.wrong(i, f"{b.name}: the book is already out with someone")
+            continue
+        l = have[key] = m.Loan(book_id=b.id, member_id=key[1], guest_id=key[2], issued_on=day, due_on=due or day + timedelta(days=days), returned_on=back)
+        s.add(l)
+        if back is None:
+            b.issued, out[b.id] = True, l
+        w.created += 1
+        w.note(who, b.name, "", f"issued {day:%d/%m/%Y}" + (f", returned {back:%d/%m/%Y}" if back else ", still out"))
+
+
 @router.post("/run")
 def run(kind: str = Form(...), matching: str = Form(...), mode: str = Form("both"), apply: bool = Form(False), file: UploadFile = File(...),
         user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
     if kind not in KINDS or mode not in ("add", "update", "both"):
         raise HTTPException(422, "Unknown choice")
-    heads, rows = _read(file)
+    heads, rows = _read(file, kind)
     try:
         match = {k: v for k, v in json.loads(matching).items() if v}
     except (ValueError, AttributeError):
@@ -363,12 +483,16 @@ def run(kind: str = Form(...), matching: str = Form(...), mode: str = Form("both
     if not set(match) <= set(KINDS[kind][1]) or not set(match.values()) <= set(heads):
         raise HTTPException(422, "The matching does not fit this file")
     lost = [KINDS[kind][1][k] for k in KINDS[kind][2] if k not in match]
-    if lost or kind != "members" and not {"member_number", "old_member_number", "member_cpr"} & set(match):
-        raise HTTPException(422, "Choose the column for: " + ", ".join(lost or ["the main member"]))
+    if kind == "loans" and not {"barcode", "book_no"} & set(match):
+        lost.append("Barcode")
+    if kind in ("family", "payments", "loans") and not {"member_number", "old_member_number", "member_cpr", *(["guest_mobile"] if kind == "loans" else [])} & set(match):
+        lost.append("the member")
+    if lost:
+        raise HTTPException(422, "Choose the column for: " + ", ".join(lost))
     at = {k: heads.index(v) for k, v in match.items()}
     clean = [(i, {k: _keep(r[c]) if c < len(r) else None for k, c in at.items()}) for i, r in enumerate(rows, start=2)]
     w = Work(s, user, mode)
-    {"members": _members, "family": _family, "payments": _payments}[kind](w, clean)
+    {"members": _members, "family": _family, "payments": _payments, "receipts": _receipts, "loans": _loans}[kind](w, clean)
     out = {"applied": apply, "rows": len(rows), "created": w.created, "updated": w.updated, "family": w.family, "changes": w.changes, "problems": w.problems[:300], "problem_count": len(w.problems)}
     if apply:
         audit(s, user.username, "system", 0, "import_" + kind, after={k: out[k] for k in ("rows", "created", "updated", "family", "problem_count")})
