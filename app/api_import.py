@@ -21,9 +21,11 @@ from .api_family import child_age, new_code, too_old
 from .api_members import today
 from .auth import require
 from .deps import get_db
-from .importer import _txt, blood_group, headings, normalize_phone, parse_date
+from .importer import _txt, blood_group, cpr, filled, headings, normalize_phone, parse_date
 from .pay import METHODS
-from .services import BillingError, add_subscription, audit, correct_paid_up_to, paid_up_to
+from .jobs import start
+from .reports import paid_dates
+from .services import audit, set_paid_till
 from .upload_format import pick, workbook
 
 router = APIRouter(prefix="/admin/import")
@@ -64,20 +66,20 @@ GUESS = {"members": {"member number": "member_number", "membership number": "mem
          "loans": {"member": "member_number", "membership number": "member_number", "book no": "book_no", "book no.": "book_no", "issue date": "issued_on", "return date": "returned_on"}}
 
 
-def _read(file: UploadFile, kind: str) -> tuple[list[str], list[tuple]]:
-    raw = file.file.read(20 * 1024 * 1024)
+def _read(raw: bytes, name: str, kind: str) -> tuple[list[str], list[tuple]]:
     try:
-        if (file.filename or "").lower().endswith(".csv"):
+        if name.lower().endswith(".csv"):
             try:
                 text = raw.decode("utf-8-sig")
             except UnicodeDecodeError:
                 text = raw.decode("cp1252")
-            rows = [tuple(r) for r in csv.reader(StringIO(text))]
+            rows = list(filled(tuple(r) for r in csv.reader(StringIO(text))))
         else:
-            rows = list(pick(load_workbook(BytesIO(raw), read_only=True, data_only=True), kind).iter_rows(values_only=True))
+            ws = pick(load_workbook(BytesIO(raw), read_only=True, data_only=True), kind)
+            ws.reset_dimensions()  # some programs write a wrong size
+            rows = list(filled(ws.iter_rows(values_only=True)))
     except Exception:
         raise HTTPException(422, "This is not an Excel (.xlsx) or CSV file")
-    rows = [r for r in rows if any(_txt(c) for c in r)]
     if len(rows) < 2:
         raise HTTPException(422, "There is nothing to import in this sheet. Fill it from row 2.")
     return headings(rows[0]), rows[1:]
@@ -117,7 +119,7 @@ def format_file(user: m.User = Depends(ADMIN)):
 def read(kind: str = Form(...), file: UploadFile = File(...), user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
     if kind not in KINDS:
         raise HTTPException(422, "Unknown kind")
-    heads, rows = _read(file, kind)
+    heads, rows = _read(file.file.read(20 * 1024 * 1024), file.filename or "", kind)
     sample = {h: next((str(_txt(r[i])) for r in rows[:200] if i < len(r) and _txt(r[i])), "") for i, h in enumerate(heads) if h}
     return {"rows": len(rows), "headings": [h for h in heads if h], "sample": {k: v[:60] for k, v in sample.items()}, "fields": [{"key": k, "label": v} for k, v in KINDS[kind][1].items()],
             "guess": _guess(kind, heads), "required": KINDS[kind][2]}
@@ -132,12 +134,13 @@ class Work:
         everyone = s.scalars(select(m.Member)).all()
         self.by_number = {x.member_number: x for x in everyone}
         self.by_old = {x.old_member_number: x for x in everyone if x.old_member_number}
-        self.by_cpr = {x.cpr: x for x in everyone if x.cpr}
+        self.by_cpr = {cpr(x.cpr): x for x in everyone if x.cpr}
         self.people: dict[int, list] = {}
         for f in s.scalars(select(m.FamilyMember).where(m.FamilyMember.active)):
             self.people.setdefault(f.member_id, []).append(f)
         self.paid = set(s.scalars(select(m.Payment.member_id).where(m.Payment.kind == "subscription", m.Payment.member_id.is_not(None)))) | set(s.scalars(select(m.Waiver.member_id)))
-        self.age = child_age(s)
+        self.moved, self.counted = set(), set()
+        self.age, self.till, self.now_paid = child_age(s), {}, paid_dates(s)
 
     def note(self, who: str, field: str, old, new):
         if len(self.changes) < 300:
@@ -175,7 +178,7 @@ class Work:
         if not name or len(name) < 2:
             return
         mine = self.people.setdefault(member.id, [])
-        found = next((f for f in mine if v.get("cpr") and f.cpr == v["cpr"]), None) or next((f for f in mine if f.name.strip().lower() == name.lower()), None)
+        found = next((f for f in mine if v.get("cpr") and cpr(f.cpr) == v["cpr"]), None) or next((f for f in mine if f.name.strip().lower() == name.lower()), None)
         dob = parse_date(v.get("dob"))
         if v.get("dob") and dob is None:
             self.wrong(row, f"{name}: the date of birth is not understood")
@@ -208,24 +211,26 @@ class Work:
         del self.changes[n:]  # one line is enough for a new person
 
     def paid_till(self, member: m.Member, day: date | None, row: int):
-        if day is None:
+        """Kept until finish(), so all members are changed in a few steps."""
+        now = self.now_paid.get(member.id)
+        if day is None or day == now:
             return
-        sub = next((x for x in member.subscriptions if x.type.code == "membership" and not x.person), None)
-        if sub is None:
-            add_subscription(self.s, member, "membership", day + timedelta(days=1), self.user.username)
-        elif paid_up_to(sub) != day:
-            if member.id in self.paid:
-                self.wrong(row, f"{member.member_number}: paid up to is not changed, because payments or waive offs are saved here")
-                return
-            self.note(f"{member.member_number} {member.name}", "Paid up to", paid_up_to(sub), day)
-            try:
-                correct_paid_up_to(self.s, sub, day)
-            except BillingError as e:
-                self.wrong(row, f"{member.member_number}: {e}")
+        if member.id in self.paid:
+            self.wrong(row, f"{member.member_number}: paid up to is not changed, because payments or waive offs are saved here")
+            return
+        if now is not None:
+            self.note(f"{member.member_number} {member.name}", "Paid up to", now, day)
+        self.moved.add(member.id)
+        self.till[member.id] = day
+
+    def finish(self):
+        self.updated += len(self.moved - self.counted)  # members where only the paid-up-to date is new
+        if self.till:
+            set_paid_till(self.s, self.till, self.user.username)
 
 
 def _members(w: Work, rows: list[tuple[int, dict]]):
-    seen = set()
+    seen, later = set(), []
     for i, r in rows:
         number = r.get("member_number")
         if not number:
@@ -236,7 +241,7 @@ def _members(w: Work, rows: list[tuple[int, dict]]):
             continue
         seen.add(number)
         x, new = w.by_number.get(number), False
-        if x is not None and r.get("cpr") and x.cpr and x.cpr != r["cpr"]:
+        if x is not None and r.get("cpr") and x.cpr and cpr(x.cpr) != r["cpr"]:
             w.wrong(i, f"{number}: the CPR does not match")
             continue
         values = {}
@@ -271,7 +276,6 @@ def _members(w: Work, rows: list[tuple[int, dict]]):
                 continue
             x, new = m.Member(member_number=number, name=values["name"][:200], extra={}), True
             w.s.add(x)
-            w.s.flush()
             w.by_number[number] = x
             w.created += 1
             w.note(f"{number} {x.name}", "New member", "", x.name)
@@ -284,16 +288,23 @@ def _members(w: Work, rows: list[tuple[int, dict]]):
                     w.note(f"{number} {x.name}", word(k), (x.extra or {}).get(k), v)
                 x.extra = {**(x.extra or {}), **extra}
             if x.cpr:
-                w.by_cpr[x.cpr] = x
+                w.by_cpr[cpr(x.cpr)] = x
             if new:
                 del w.changes[n:]
             elif changed or extra:
                 w.updated += 1
+                w.counted.add(x.id)
                 audit(w.s, w.user.username, "member", x.id, "import_update", after={**changed, **extra})
+        later.append((i, r, x, new))
+    w.s.flush()  # the new members get their numbers inside the database together
+    for i, r, x, new in later:
+        number = x.member_number
+        if new or w.mode != "add":
             w.paid_till(x, parse_date(r.get("paid_till")), i)
             if r.get("paid_till") and parse_date(r["paid_till"]) is None:
                 w.wrong(i, f"{number}: the paid up to date is not understood")
         if new:
+            w.counted.add(x.id)
             audit(w.s, w.user.username, "member", x.id, "import", after={"member_number": number})
         part = lambda p: {k: r.get(f"{p}_{k}") for k in PERSON}
         w.person(x, "spouse", part("spouse") if r.get("spouse_name") else {"name": r.get("spouse")}, i)
@@ -380,6 +391,7 @@ def _receipts(w: Work, rows: list[tuple[int, dict]]):
     have = set(s.scalars(select(m.Payment.receipt_no)))
     ledgers = {x.name.lower(): x for x in s.scalars(select(m.Ledger).where(m.Ledger.active))}
     parties = {x.name.lower(): x.id for x in s.scalars(select(m.Party))}
+    made = []
     ways = {**{k: k for k in METHODS}, **{v.lower(): k for k, v in METHODS.items()}, "benefit pay": "benefitpay", "benefit": "benefitpay", "transfer": "bank", "check": "cheque"}
     for i, r in rows:
         number, name, about, day, amount = (r.get("number") or "").replace("/", "-"), r.get("name"), r.get("about"), parse_date(r.get("paid_on")), _amount(r.get("amount"))
@@ -403,10 +415,12 @@ def _receipts(w: Work, rows: list[tuple[int, dict]]):
                       vat=(amount * vat / (100 + vat)).quantize(Decimal("0.001"), ROUND_HALF_UP), method=way, account_id=bank.id if bank and way != "cash" else None, ledger_id=ledger.id,
                       reference=(r.get("reference") or "")[:100] or None, created_by=w.user.username)
         s.add(p)
-        s.flush()
-        audit(s, w.user.username, "payment", p.id, "import", after={"number": number, "payer": p.payer_name, "amount": str(amount)})
+        made.append(p)
         w.created += 1
         w.note(p.payer_name, f"Receipt {number}, {day:%d/%m/%Y}", "", f"BD {amount:.3f}")
+    s.flush()
+    for p in made:
+        audit(s, w.user.username, "payment", p.id, "import", after={"number": p.receipt_no, "payer": p.payer_name, "amount": str(p.amount)})
 
 
 def _loans(w: Work, rows: list[tuple[int, dict]]):
@@ -471,11 +485,18 @@ def _loans(w: Work, rows: list[tuple[int, dict]]):
 
 
 @router.post("/run")
-def run(kind: str = Form(...), matching: str = Form(...), mode: str = Form("both"), apply: bool = Form(False), file: UploadFile = File(...),
+def run(kind: str = Form(...), matching: str = Form(...), mode: str = Form("both"), apply: bool = Form(False), beside: bool = Form(False), file: UploadFile = File(...),
         user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
+    """`beside`: do it beside the website, and answer at once with the number of the job."""
     if kind not in KINDS or mode not in ("add", "update", "both"):
         raise HTTPException(422, "Unknown choice")
-    heads, rows = _read(file, kind)
+    raw, name = file.file.read(20 * 1024 * 1024), file.filename or ""
+    work = lambda own, who: _work(own, who, kind, matching, mode, apply, raw, name)
+    return start(s, user, work) if beside else work(s, user)
+
+
+def _work(s: Session, user: m.User, kind: str, matching: str, mode: str, apply: bool, raw: bytes, name: str) -> dict:
+    heads, rows = _read(raw, name, kind)
     try:
         match = {k: v for k, v in json.loads(matching).items() if v}
     except (ValueError, AttributeError):
@@ -490,10 +511,11 @@ def run(kind: str = Form(...), matching: str = Form(...), mode: str = Form("both
     if lost:
         raise HTTPException(422, "Choose the column for: " + ", ".join(lost))
     at = {k: heads.index(v) for k, v in match.items()}
-    clean = [(i, {k: _keep(r[c]) if c < len(r) else None for k, c in at.items()}) for i, r in enumerate(rows, start=2)]
+    clean = [(i, {k: (cpr if k.endswith("cpr") else _keep)(r[c]) if c < len(r) else None for k, c in at.items()}) for i, r in enumerate(rows, start=2)]
     w = Work(s, user, mode)
     {"members": _members, "family": _family, "payments": _payments, "receipts": _receipts, "loans": _loans}[kind](w, clean)
-    out = {"applied": apply, "rows": len(rows), "created": w.created, "updated": w.updated, "family": w.family, "changes": w.changes, "problems": w.problems[:300], "problem_count": len(w.problems)}
+    w.finish()
+    out = {"applied": apply, "rows": len(rows), "created": w.created, "updated": w.updated, "family": w.family, "changes": w.changes, "problems": sorted(w.problems, key=lambda p: int(p[4:].split(":")[0]))[:300], "problem_count": len(w.problems)}
     if apply:
         audit(s, user.username, "system", 0, "import_" + kind, after={k: out[k] for k in ("rows", "created", "updated", "family", "problem_count")})
         s.commit()

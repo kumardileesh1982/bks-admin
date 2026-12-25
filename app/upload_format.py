@@ -106,4 +106,9 @@ def workbook(kinds: dict) -> bytes:
 
 def pick(wb, kind: str):
     """The sheet of this kind in our own format, or the open sheet of any other file."""
-    return wb[SHEETS[kind]] if SHEETS[kind] in wb.sheetnames else wb.active
+    title = SHEETS[kind].lower()
+    names = {n.strip().lower(): n for n in wb.sheetnames}
+    if title in names:
+        return wb[names[title]]
+    near = [n for k, n in names.items() if k.startswith(title)]  # Numbers on a Mac writes "Members - Table 1"
+    return wb[near[0]] if near else wb.active

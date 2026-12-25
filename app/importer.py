@@ -39,7 +39,7 @@ def parse_date(v) -> date | None:
         return v.date()
     if isinstance(v, date):
         return v
-    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S"):
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S", "%d-%m-%Y", "%d.%m.%Y", "%d %b %Y", "%d-%b-%Y", "%d %B %Y"):
         try:
             return datetime.strptime(str(v).strip(), fmt).date()
         except ValueError:
@@ -52,6 +52,23 @@ def _txt(v):
         return None
     s = str(v).strip()
     return s[:-2] if re.fullmatch(r"\d+\.0", s) else s
+
+
+def cpr(v) -> str | None:
+    """Excel drops the zero in front of a number. A CPR has 9 digits, so the zero is put back."""
+    t = _txt(v)
+    return t.zfill(9) if t and t.isdigit() and 6 <= len(t) < 9 else t
+
+
+def filled(rows, stop: int = 3000):
+    """Rows with something in them. Some programs save a million empty rows: stop after a long empty part."""
+    empty = 0
+    for r in rows:
+        if any(_txt(c) for c in r):
+            empty = 0
+            yield r
+        elif (empty := empty + 1) > stop:
+            return
 
 
 def headings(row) -> list[str]:

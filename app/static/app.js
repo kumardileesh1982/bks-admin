@@ -23,8 +23,36 @@ export let me = null;
 
 const token = () => sessionStorage.getItem('t');
 
+/* The browser only says "Failed to fetch" when no answer came. Say what to do instead. */
+export async function ask(path, opts) {
+  try { return await fetch(path, opts); }
+  catch (e) { throw Object.assign(new Error('No answer from the server. Check the internet, wait one minute and try again.'), {offline: true}); }
+}
+/* Take the file into the page at once. The browser refuses a file that was saved again in Excel after it was chosen. */
+export async function hold(file) {
+  if (!file) throw new Error('Choose the file first');
+  try { return new File([await file.arrayBuffer()], file.name); }
+  catch (e) { throw new Error('This file was changed or moved after you chose it. Save it, close it in Excel, and choose the file again.'); }
+}
+/* Send a file for long work, then ask every second until it is ready. */
+export async function work(path, form, tell = () => {}) {
+  const auth = {Authorization: 'Bearer ' + sessionStorage.getItem('t')};
+  const read = async res => { const r = await res.json().catch(() => ({})); if (!res.ok) throw Object.assign(new Error(typeof r.detail === 'string' ? r.detail : `The server could not do this (${res.status}). Please try again.`), {status: res.status}); return r; };
+  const {job} = await read(await ask(path, {method: 'POST', headers: auth, body: form}));
+  for (let n = 0, lost = 0; n < 1200; n++) {
+    await new Promise(f => setTimeout(f, n < 3 ? 500 : 1500));
+    let x;
+    try { x = await read(await ask('/admin/jobs/' + job, {headers: auth})); lost = 0; }
+    catch (e) { if ((e.offline || e.status >= 500) && ++lost < 20) continue; throw e; }
+    if (x.state === 'ready') return x.result;
+    if (x.state === 'failed') throw new Error(x.detail);
+    tell(n);
+  }
+  throw new Error('This takes too long. Try a smaller file.');
+}
+
 export async function api(path, opts = {}) {
-  const res = await fetch(path, {
+  const res = await ask(path, {
     method: opts.method || 'GET',
     headers: {'Content-Type': 'application/json', ...(token() ? {Authorization: 'Bearer ' + token()} : {})},
     body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -73,7 +101,7 @@ export const seesDues = () => ['payments.receive', 'reports.view', 'members.edit
 
 export async function download(path, name, opts = {}) {
   const {json, ...rest} = opts;
-  const res = await fetch(path, {...rest, headers: {Authorization: 'Bearer ' + token(), ...(json && {'Content-Type': 'application/json'})}, body: json && JSON.stringify(json)});
+  const res = await ask(path, {...rest, headers: {Authorization: 'Bearer ' + token(), ...(json && {'Content-Type': 'application/json'})}, body: json && JSON.stringify(json)});
   if (!res.ok) { const x = await res.json().catch(() => null); throw new Error(typeof x?.detail === 'string' ? x.detail : 'The download failed. Please try again.'); }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(await res.blob()); a.download = name; a.click();
@@ -477,7 +505,7 @@ async function dataTools() {
   const {live} = await api('/admin/test-mode');
   const box = document.createElement('div');
   box.innerHTML = `<section class="card" style="margin-top:12px"><h2>Export everything</h2><p class="mu">One Excel file with members, family, subscriptions, payments, invoices, vouchers, library and more. The photos are a separate file. Both hold personal details, so keep them safe.</p><button class="btn p" id="xa">All data in one Excel file</button> <button class="btn" id="xp_">All photos (zip)</button><div id="xr"></div></section>
-    <section class="card" style="margin-top:12px"><h2>Update members by Excel</h2>
+    <section class="card" style="margin-top:12px"><h2>Update members by Excel</h2><p class="mu">Only for the file from Download members. The BKS upload format goes in the Import part at the top.</p>
     <button class="btn" id="dl">Download members</button><label class="f">Edited file<input type="file" id="uf" accept=".xlsx"></label>
     <button class="btn p" id="pv">Preview changes</button> <button class="btn p" id="ap" hidden>Confirm update</button><div id="ur"></div></section>
     ${live ? '' : `<section class="card" style="margin-top:12px"><h2>Start fresh, keep the members</h2><div class="mu">Clears test entries before the real start. Take a database backup first. This cannot be undone.</div><div id="fr"></div></section>
@@ -499,17 +527,22 @@ async function dataTools() {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(await res.blob()); a.download = 'members.xlsx'; a.click();
   };
+  let sheet = null;
   const send = async apply => {
-    if (!el('uf').files[0]) return showError(el('ur'), new Error('Choose the file first'));
-    const form = new FormData();
-    form.append('file', el('uf').files[0]);
-    const res = await fetch('/admin/update-members?apply=' + apply, {method: 'POST', headers: auth, body: form});
-    const r = await res.json().catch(() => ({}));
-    if (!res.ok) return showError(el('ur'), new Error(r.detail || 'Upload failed'));
-    el('ur').innerHTML = `<p><b>${r.changes.length} changes ${r.applied ? 'saved' : 'found (not saved yet)'}</b></p>`
+    el('pv').disabled = el('ap').disabled = true;
+    let r;
+    try {
+      if (!apply) sheet = await hold(el('uf').files[0]);
+      const form = new FormData();
+      form.append('file', sheet);
+      el('ur').innerHTML = '<p class="mu">Working. A large file takes a minute.</p>';
+      r = await work('/admin/update-members?beside=true&apply=' + apply, form);
+    } catch (e) { showError(el('ur'), e); return; } finally { el('pv').disabled = el('ap').disabled = false; }
+    el('ur').innerHTML = `<p><b>${r.count} changes ${r.applied ? 'saved' : 'found (not saved yet)'}</b></p>`
       + r.problems.map(p => `<div class="msg er">${esc(p)}</div>`).join('')
       + r.changes.slice(0, 200).map(c => `<div>${esc(c.member_number)} · ${esc(c.field)}: ${esc(c.old || '—')} → ${esc(c.new)}</div>`).join('');
-    el('ap').hidden = apply || !r.changes.length;
+    if (r.count > 200) el('ur').insertAdjacentHTML('beforeend', '<p class="mu">The first 200 are shown.</p>');
+    el('ap').hidden = apply || !r.count;
   };
   el('pv').onclick = () => send(false);
   el('ap').onclick = () => send(true);

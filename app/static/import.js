@@ -1,10 +1,10 @@
 /* Import from Excel with a window to match the columns of the file with the fields of this system. */
-import { api, can, download, esc, shell } from './app.js';
+import { api, ask, can, download, esc, hold, shell, work } from './app.js';
 import { $, BD, D, field, options, press, sure, table, val } from './ui.js';
 
 const send = async (path, form) => {
-  const res = await fetch('/admin/import/' + path, {method: 'POST', headers: {Authorization: 'Bearer ' + sessionStorage.getItem('t')}, body: form}), r = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof r.detail === 'string' ? r.detail : 'The file could not be read');
+  const res = await ask('/admin/import/' + path, {method: 'POST', headers: {Authorization: 'Bearer ' + sessionStorage.getItem('t')}, body: form}), r = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof r.detail === 'string' ? r.detail : `The file could not be read (${res.status})`);
   return r;
 };
 export async function importView() {
@@ -14,12 +14,12 @@ export async function importView() {
   $('fmt').onclick = () => press($('fmt'), 'fme', () => download('/admin/import/format.xlsx', 'BKS upload format.xlsx'));
   $('ik').onchange = () => { $('im').innerHTML = ''; }; $('if_').onchange = $('ik').onchange;
   $('ir').onclick = () => press($('ir'), 'ie', async () => {
-    if (!$('if_').files[0]) throw new Error('Choose the file first');
-    const f = new FormData(); f.append('kind', val('ik')); f.append('file', $('if_').files[0]);
-    match(await send('read', f));
+    const file = await hold($('if_').files[0]);
+    const f = new FormData(); f.append('kind', val('ik')); f.append('file', file);
+    match(await send('read', f), file);
   });
 }
-function match(r) {
+function match(r, file) {
   const used = Object.fromEntries(Object.entries(r.guess).map(([k, h]) => [h, k]));
   $('im').innerHTML = `<h2 style="margin-top:22px">2. Match the columns</h2><p class="mu">${r.rows} rows. For each column of your file, choose where it goes. Columns left at "Do not import" are not touched.</p>
     ${table(['Column in your file', 'Example', 'Goes to'], r.headings.map((h, i) => [`<b>${esc(h)}</b>`, `<span class="mu">${esc(r.sample[h] || 'empty')}</span>`, `<select data-h="${i}" aria-label="Field for ${esc(h)}">${options(r.fields.map(f => [f.key, f.label + (r.required.includes(f.key) ? ' (needed)' : '')]), used[h], 'Do not import')}</select>`]))}
@@ -29,9 +29,9 @@ function match(r) {
     const map = {}, twice = [];
     document.querySelectorAll('[data-h]').forEach(x => { if (x.value) { if (map[x.value]) twice.push(r.fields.find(f => f.key === x.value).label); map[x.value] = r.headings[x.dataset.h]; } });
     if (twice.length) throw new Error('Chosen for two columns: ' + twice.join(', '));
-    const f = new FormData(); f.append('kind', val('ik')); f.append('matching', JSON.stringify(map)); f.append('mode', document.querySelector('[name=md]:checked').value); f.append('apply', apply); f.append('file', $('if_').files[0]);
+    const f = new FormData(); f.append('kind', val('ik')); f.append('matching', JSON.stringify(map)); f.append('mode', document.querySelector('[name=md]:checked').value); f.append('apply', apply); f.append('beside', true); f.append('file', file);
     $('io').innerHTML = '<p class="mu">Working. A large file takes a minute.</p>';
-    const x = await send('run', f).catch(e => { $('io').innerHTML = ''; throw e; });
+    const x = await work('/admin/import/run', f, n => { if (n > 5 && $('io')) $('io').innerHTML = `<p class="mu">Still working, ${Math.round(n * 1.5)} seconds. You can leave this page open.</p>`; }).catch(e => { $('io').innerHTML = ''; throw e; });
     $('io').innerHTML = `<div class="msg ${apply ? 'ok' : 'wa'}" style="margin-top:16px">${apply ? 'Saved' : 'Preview, nothing is saved yet'}: ${x.created} new, ${x.updated} updated, ${x.family} family members added, ${x.problem_count} to check.</div>
       ${x.problems.length ? `<h2>To check (${x.problem_count})</h2><div class="scroll" style="max-height:260px;overflow:auto">${x.problems.map(p => `<div class="row">${esc(p)}</div>`).join('')}</div>` : ''}${x.changes.length ? `<h2 style="margin-top:18px">Changes</h2><div style="max-height:420px;overflow:auto">${table(['Who', 'Field', 'Now', 'New'], x.changes.map(c => [esc(c.who), esc(c.field), esc(c.old || '-'), `<b>${esc(c.new)}</b>`]))}</div>${x.changes.length === 300 ? '<p class="mu">The first 300 changes.</p>' : ''}` : ''}`;
     $('is').hidden = apply || !(x.created + x.updated + x.family);

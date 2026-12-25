@@ -15,8 +15,10 @@ from .api_lists import seed_lists
 from .api_members import get_member, today
 from .auth import require
 from .deps import get_db
-from .importer import _txt, parse_date
-from .services import accrue_all, add_subscription, audit, paid_up_to, set_member_status
+from .importer import _txt, cpr, filled, parse_date
+from .jobs import start
+from .reports import paid_dates
+from .services import accrue_all, audit, paid_up_to, set_member_status, set_paid_till
 
 router = APIRouter()
 FIELDS = [c for c in COLUMNS if c != "cpr"] + EXTRA
@@ -24,14 +26,7 @@ HEADER = ["name", "member_number", "cpr"] + [f for f in FIELDS if f != "name"] +
 DATES = {"date_joined", "date_of_birth", "date_of_wedding", "paid_till"}
 
 
-def _membership(member):
-    return next((x for x in member.subscriptions if x.type.code == "membership" and not x.person), None)
-
-
 def _value(member, key):
-    if key == "paid_till":
-        sub = _membership(member)
-        return paid_up_to(sub) if sub else None
     return (member.extra or {}).get(key) if key in EXTRA else getattr(member, key)
 
 
@@ -42,8 +37,9 @@ def export(user: m.User = Depends(require("users.manage")), s: Session = Depends
     ws.append(HEADER)
     ws.freeze_panes = "B2"  # member name and headings stay visible
     ws.column_dimensions["A"].width = 32
+    paid = paid_dates(s)
     for member in s.scalars(select(m.Member).order_by(m.Member.member_number)):
-        ws.append([_value(member, k) for k in HEADER])
+        ws.append([paid.get(member.id) if k == "paid_till" else _value(member, k) for k in HEADER])
         for cell in ws[ws.max_row]:
             if isinstance(cell.value, str):
                 cell.data_type = "s"  # text is never run as a formula
@@ -55,72 +51,74 @@ def export(user: m.User = Depends(require("users.manage")), s: Session = Depends
 
 
 @router.post("/admin/update-members")
-def update_members(file: UploadFile = File(...), apply: bool = False,
+def update_members(file: UploadFile = File(...), apply: bool = False, beside: bool = False,
                    user: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
+    raw = file.file.read(20 * 1024 * 1024)
+    work = lambda own, who: _update(own, who, raw, apply)
+    return start(s, user, work) if beside else work(s, user)
+
+
+def _update(s: Session, user: m.User, raw: bytes, apply: bool) -> dict:
     try:
-        rows = load_workbook(BytesIO(file.file.read(10 * 1024 * 1024)), read_only=True, data_only=True).active.iter_rows(values_only=True)
+        ws = load_workbook(BytesIO(raw), read_only=True, data_only=True).active
+        ws.reset_dimensions()
+        rows = filled(ws.iter_rows(values_only=True))
         header = [str(c).strip() if c is not None else "" for c in next(rows)]
     except Exception:
         raise HTTPException(422, "This is not an Excel (.xlsx) file")
     if not {"member_number", "cpr"} <= set(header):
-        raise HTTPException(422, "The file needs the member_number and cpr columns. Download the file first and edit it.")
+        raise HTTPException(422, "This is another kind of file. Here use only the file from the Download members button. For the BKS upload format, use the Import part at the top of this page.")
+    members = {x.member_number: x for x in s.scalars(select(m.Member))}
+    paid, till = paid_dates(s), {}
+    used = set(s.scalars(select(m.Payment.member_id).where(m.Payment.kind == "subscription", m.Payment.member_id.is_not(None)))) | set(s.scalars(select(m.Waiver.member_id)))
     changes, problems, seen = [], [], set()
     for i, row in enumerate(rows, start=2):
         r = dict(zip(header, row))
         number = _txt(r.get("member_number"))
         if not number:
             continue
-        member = s.scalar(select(m.Member).where(m.Member.member_number == number))
-        cpr = _txt(r.get("cpr"))
-        if member is None or number in seen or (member.cpr and cpr != member.cpr):
+        member, code = members.get(number), cpr(r.get("cpr"))
+        if member is None or number in seen or (member.cpr and code != cpr(member.cpr)):
             why = "member not found" if member is None else "listed twice" if number in seen else "CPR does not match"
             problems.append(f"Row {i} ({number}): {why}")
             continue
         seen.add(number)
         new = {}
-        if cpr and not member.cpr:
-            new["cpr"] = cpr
+        if code and not member.cpr:
+            new["cpr"] = code
+        now = lambda k: paid.get(member.id) if k == "paid_till" else _value(member, k)
         for k in FIELDS + ["paid_till"]:
-            raw = r.get(k)
-            if _txt(raw) is None:
+            raw_ = r.get(k)
+            if _txt(raw_) is None:
                 continue
-            v = parse_date(raw) if k in DATES else _txt(raw)
+            v = parse_date(raw_) if k in DATES else _txt(raw_)
             col = m.Member.__table__.columns.get(k)
             limit = getattr(col.type, "length", None) if col is not None else None
             if v is None or (limit and len(v) > limit):
                 problems.append(f"Row {i} ({number}): {k} is not valid")
-            elif v != _value(member, k):
+            elif v != now(k):
                 new[k] = v
-        if "paid_till" in new:
-            used = (s.scalar(select(m.Payment.id).where(m.Payment.member_id == member.id, m.Payment.kind == "subscription").limit(1))
-                    or s.scalar(select(m.Waiver.id).where(m.Waiver.member_id == member.id).limit(1)))
-            if used:
-                new.pop("paid_till")
-                problems.append(f"Row {i} ({number}): paid_till not changed, this member has payments or waivers")
+        if "paid_till" in new and member.id in used:
+            new.pop("paid_till")
+            problems.append(f"Row {i} ({number}): paid_till not changed, this member has payments or waivers")
         for k, v in new.items():
-            old = member.cpr if k == "cpr" else _value(member, k)
+            old = member.cpr if k == "cpr" else now(k)
             changes.append({"member_number": number, "field": k, "old": str(old or ""), "new": str(v)})
-            if not apply:
-                continue
+        if not apply or not new:
+            continue
+        for k, v in new.items():
             if k == "paid_till":
-                start, sub = v + timedelta(days=1), _membership(member)
-                if sub is None:
-                    add_subscription(s, member, "membership", start, user.username)
-                else:
-                    for p in list(sub.periods):
-                        s.execute(delete(m.PeriodLine).where(m.PeriodLine.period_id == p.id))
-                        s.execute(delete(m.Period).where(m.Period.id == p.id))
-                    s.expire(sub, ["periods"])
-                    sub.next_start, sub.anchor_day = start, start.day
+                till[member.id] = v
             elif k in EXTRA:
                 member.extra = {**(member.extra or {}), k: v}
             else:
                 setattr(member, k, v)
-        if apply and new:
-            audit(s, user.username, "member", member.id, "excel_update", after={k: str(v) for k, v in new.items()})
+        audit(s, user.username, "member", member.id, "excel_update", after={k: str(v) for k, v in new.items()})
     if apply:
+        if till:
+            set_paid_till(s, till, user.username)
         s.commit()
-    return {"applied": apply, "changes": changes, "problems": problems}
+    return {"applied": apply, "count": len(changes), "changes": changes[:300], "problem_count": len(problems), "problems": problems[:300]}
 
 
 def _live(s: Session) -> bool:

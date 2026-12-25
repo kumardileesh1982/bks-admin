@@ -24,6 +24,7 @@ from .api_family import router as family_router
 from .api_lending import router as lending_router
 from .api_library import router as library_router
 from .api_search import router as search_router
+from .jobs import router as jobs_router
 from .api_import import router as import_router
 from .api_ledgers import router as ledgers_router, seed_ledgers
 from .api_lists import router as lists_router, seed_lists
@@ -94,6 +95,7 @@ app.include_router(lists_router)
 app.include_router(messages_router)
 app.include_router(ledgers_router)
 app.include_router(import_router)
+app.include_router(jobs_router)
 app.include_router(tally_router)
 app.include_router(screens_router)
 app.include_router(access_router)

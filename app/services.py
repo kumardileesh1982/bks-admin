@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import delete, or_, select, text
+from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.orm import Session, selectinload
 
 from . import models as m
@@ -255,6 +255,26 @@ def correct_paid_up_to(s: Session, sub: m.MemberSubscription, day: date):
     s.expire(sub, ["periods"])
     if not kept:
         sub.next_start, sub.anchor_day = start, start.day
+
+
+def set_paid_till(s: Session, days: dict[int, date], who: str):
+    """Many members at once: the membership is paid up to this day. Only for members without payments or waive offs here."""
+    t = s.scalar(select(m.SubscriptionType).where(m.SubscriptionType.code == "membership"))
+    s.flush()
+    have = dict(s.execute(select(m.MemberSubscription.member_id, m.MemberSubscription.id).where(m.MemberSubscription.type_id == t.id, m.MemberSubscription.person == "")).all())
+    old = [{"id": have[i], "next_start": d + timedelta(days=1), "anchor_day": (d + timedelta(days=1)).day} for i, d in days.items() if i in have]
+    for part in (old[i:i + 500] for i in range(0, len(old), 500)):
+        periods = select(m.Period.id).where(m.Period.subscription_id.in_([x["id"] for x in part]))
+        s.execute(delete(m.PeriodLine).where(m.PeriodLine.period_id.in_(periods)).execution_options(synchronize_session=False))
+        s.execute(delete(m.Period).where(m.Period.subscription_id.in_([x["id"] for x in part])).execution_options(synchronize_session=False))
+        s.execute(update(m.MemberSubscription), part)
+    new = [m.MemberSubscription(member_id=i, type_id=t.id, person="", next_start=d + timedelta(days=1), anchor_day=(d + timedelta(days=1)).day) for i, d in days.items() if i not in have]
+    s.add_all(new)
+    s.flush()
+    for x in new:
+        audit(s, who, "subscription", x.id, "add", after={"type": "membership", "for": "member", "next_start": str(x.next_start), "import": True})
+    s.flush()
+    s.expire_all()  # what was read before is no longer right
 
 
 # ---- waive offs ----------------------------------------------------------
