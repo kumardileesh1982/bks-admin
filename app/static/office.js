@@ -5,7 +5,7 @@ import { searchFor } from './members.js';
 const $ = id => document.getElementById(id);
 const time = at => new Date(at).toLocaleString('en-GB', {timeZone: 'Asia/Bahrain', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
 const words = r => (r[0].toUpperCase() + r.slice(1)).replaceAll('_', ' ');
-const METHOD = {cash: 'Cash', card: 'Card', benefitpay: 'BenefitPay', bank: 'Bank transfer'};
+const METHOD = {cash: 'Cash', card: 'Card', benefitpay: 'BenefitPay', bank: 'Bank transfer', cheque: 'Cheque'};
 
 export async function boardView() {
   const cards = await api('/dashboard');
@@ -32,7 +32,7 @@ export async function duesView(code = '') {
       ${only ? '' : `<label class="f">Subscription<select id="dc"><option value="">All</option>${types.map(t => `<option value="${esc(t.code)}" ${t.code === code ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
       <label class="f">Members<select id="di"><option value="">Active only</option><option value="true">Also on hold and left</option></select></label>`}
       <label class="f">Months due, at least<select id="dm">${['', 1, 2, 3, 6, 12].map(n => `<option value="${n}">${n || 'Any'}</option>`).join('')}</select></label>
-      <label class="f">Name, member number or mobile<input id="dq" type="search"></label></div><div class="tabs" style="margin-top:14px"><button class="btn p" id="ds">Search</button><button class="btn" id="dx">Excel of the full list</button><span class="mu">Type a word or choose the subscription or months, then press Search.</span></div></section>
+      <label class="f">Name, member number or mobile<input id="dq" type="search"></label></div><div class="tabs" style="margin-top:14px"><button class="btn p" id="ds">Search</button><button class="btn" id="dx">Excel of the full list</button><span class="mu">Choose what you need, then press Search. No words are needed.</span></div></section>
     <section class="card" id="dl" hidden></section>
     ${only || code === 'badminton' ? '<section class="card"><h2>All players</h2><button class="btn" id="pb">Show the players</button><div id="pl" class="scroll"></div></section>' : ''}`);
   const query = () => new URLSearchParams(Object.entries({day: jf('dd'), code: $('dc') ? $('dc').value : '', inactive: $('di') ? $('di').value : '', months: jf('dm'), q: jf('dq')}).filter(([, v]) => v));
@@ -52,7 +52,6 @@ export async function duesView(code = '') {
   };
   const run = () => act(async () => {
     $('xe').innerHTML = '';
-    if (jf('dq').length < 2 && !($('dc') && $('dc').value) && !jf('dm')) throw new Error('Type at least two letters or numbers, or choose the subscription or months, then press Search');
     $('ds').disabled = true;
     try { await load(); } finally { if ($('ds')) $('ds').disabled = false; }
   }, async () => {});

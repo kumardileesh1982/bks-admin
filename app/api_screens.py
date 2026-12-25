@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import models as m
@@ -102,15 +102,25 @@ class DisplayIn(BaseModel):
     venue: bool = True  # time and venue on event slides
     picture: bool = True
     sponsor: bool = True  # sponsor name on offer slides
+    look: Literal["green", "night", "maroon", "gold", "light", "picture"] = "green"
+    shade: int = Field(45, ge=0, le=80)  # how dark the background picture is made, so the words stay readable
+    layout: Literal["auto", "wide", "tall", "custom"] = "auto"
+    width: int = Field(1920, ge=200, le=8000)
+    height: int = Field(1080, ge=200, le=8000)
+    turn: Literal[0, 90, 270] = 0  # for a TV that hangs on its side
 
 
-def _display(d: m.Display) -> dict:
-    return {"id": d.id, "name": d.name, "config": d.config, "url": f"/static/slides.html#{d.key}", "online": bool(d.seen and time.time() - d.seen < 300), "seen": d.seen}
+def has_picture(s: Session, id: int) -> bool:
+    return s.scalar(select(m.Picture.owner_id).where(m.Picture.kind == "screen", m.Picture.owner_id == id)) is not None
+
+
+def _display(s: Session, d: m.Display) -> dict:
+    return {"id": d.id, "name": d.name, "config": {**DisplayIn(name=d.name).model_dump(exclude={"name"}), **d.config}, "background": f"/public/pictures/screen/{d.id}" if has_picture(s, d.id) else None, "url": f"/static/slides.html#{d.key}", "online": bool(d.seen and time.time() - d.seen < 300), "seen": d.seen}
 
 
 @router.get("/displays")
 def displays(user: m.User = Depends(MANAGE), s: Session = Depends(get_db)):
-    return [_display(d) for d in s.scalars(select(m.Display).order_by(m.Display.id))]
+    return [_display(s, d) for d in s.scalars(select(m.Display).order_by(m.Display.id))]
 
 
 @router.post("/displays", status_code=201)
@@ -120,7 +130,7 @@ def add_display(body: DisplayIn, user: m.User = Depends(MANAGE), s: Session = De
     s.flush()
     audit(s, user.username, "display", d.id, "add", after={"name": d.name})
     s.commit()
-    return _display(d)
+    return _display(s, d)
 
 
 @router.put("/displays/{display_id}")
@@ -131,7 +141,7 @@ def edit_display(display_id: int, body: DisplayIn, user: m.User = Depends(MANAGE
     d.name, d.config = body.name, body.model_dump(exclude={"name"})
     audit(s, user.username, "display", d.id, "edit", after=body.model_dump())
     s.commit()
-    return _display(d)
+    return _display(s, d)
 
 
 @router.post("/displays/{display_id}/remove")
@@ -139,8 +149,19 @@ def remove_display(display_id: int, user: m.User = Depends(MANAGE), s: Session =
     d = s.get(m.Display, display_id)
     if d:
         audit(s, user.username, "display", d.id, "remove", before={"name": d.name})
+        s.execute(delete(m.Picture).where(m.Picture.kind == "screen", m.Picture.owner_id == d.id))
         s.delete(d)
         s.commit()
+    return {"ok": True}
+
+
+@router.put("/displays/{display_id}/background")
+def background(display_id: int, body: Upload, user: m.User = Depends(MANAGE), s: Session = Depends(get_db)):
+    if s.get(m.Display, display_id) is None:
+        raise HTTPException(404, "No such screen")
+    save_picture(s, "screen", display_id, body)
+    audit(s, user.username, "display", display_id, "background")
+    s.commit()
     return {"ok": True}
 
 
@@ -170,7 +191,9 @@ def slides(key: str, s: Session = Depends(get_db)):
         for p in _sponsors(s):
             add("sponsors", title=p.name, picture=f"/public/pictures/party/{p.id}" if p.id in have else None)
     s.commit()
-    return {"name": d.name, "slides": out}
+    design = _display(s, d)
+    return {"name": d.name, "slides": out, "background": f"{design['background']}?v={s.scalar(select(func.length(m.Picture.data)).where(m.Picture.kind == 'screen', m.Picture.owner_id == d.id))}" if design["background"] and design["config"]["look"] == "picture" else None,
+            **{k: design["config"][k] for k in ("look", "shade", "layout", "width", "height", "turn")}}
 
 
 @router.get("/displays/sponsors")

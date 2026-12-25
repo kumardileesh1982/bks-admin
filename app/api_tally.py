@@ -68,8 +68,15 @@ def entries(s: Session, day_from: date, day_to: date) -> list[dict]:
         out.append({"day": p.paid_on, "number": p.receipt_no, "type": "Receipt", "name": name, "money": _money(p), "parts": parts,
                     "text": f"{name}: {p.about or 'Subscription'}" + (f" ({p.reference})" if p.reference else "") + (". Reversal: " + p.reason if p.reverses_id and p.reason else "")})
     for v in s.scalars(select(m.Voucher).where(m.Voucher.paid_on.between(day_from, day_to), m.Voucher.cancelled.is_(False)).order_by(m.Voucher.id)):
-        key = f"ledger:{v.ledger_id}" if v.ledger_id else f"voucher:{v.about}" if v.about in set(list_values(s, "voucher_about")) else "voucher"
-        out.append({"day": v.paid_on, "number": v.number, "type": "Payment", "name": v.pay_to, "money": _money(v), "parts": {key: v.amount}, "text": f"{v.pay_to}: {v.about}"})
+        known = set(list_values(s, "voucher_about"))
+        key_of = lambda ledger, about: f"ledger:{ledger}" if ledger else f"voucher:{about}" if about in known else None
+        main, parts = key_of(v.ledger_id, v.about) or "voucher", {}
+        for x in v.lines or []:
+            _merge(parts, {key_of(x.get("ledger_id"), x["about"]) or main: Decimal(x["amount"])})
+        rest = v.amount - sum(parts.values(), ZERO)  # cash to distribute that is not in the list yet
+        if rest:
+            _merge(parts, {main: rest})
+        out.append({"day": v.paid_on, "number": v.number, "type": "Payment", "name": v.pay_to, "money": _money(v), "parts": parts, "text": f"{v.pay_to}: {v.about}"})
     return out
 
 

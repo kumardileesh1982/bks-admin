@@ -1,5 +1,5 @@
 /* A hall screen. It asks for the slides every minute and keeps playing the old ones when the internet is down. */
-const box = document.getElementById('s'), full = document.getElementById('fs'), key = location.hash.slice(1);
+const box = document.getElementById('s'), full = document.getElementById('fs'), key = location.hash.slice(1), inside = window.self !== window.top;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, x => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[x]));
 const day = d => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
 let list = [], n = -1, gone = false, wait = false, timer;
@@ -21,10 +21,29 @@ const next = () => {
   show(list[n]);
   timer = setTimeout(next, list[n].seconds * 1000);
 };
+/* The colours or picture behind the slides, and the shape. A chosen shape is this same page inside a frame of that size. */
+let design = {}, frame = null;
+const fit = () => {
+  if (!frame) return;
+  const side = design.turn % 180, W = innerWidth, H = innerHeight;
+  const [w, h] = {wide: [1920, 1080], tall: [1080, 1920], custom: [design.width, design.height]}[design.layout] || (side ? [H, W] : [W, H]);
+  const scale = Math.min(W / (side ? h : w), H / (side ? w : h));
+  Object.assign(frame.style, {width: w + 'px', height: h + 'px', transform: `translate(-50%,-50%) rotate(${design.turn}deg) scale(${scale})`});
+};
+const dress = x => {
+  design = x;
+  const framed = !inside && (x.layout !== 'auto' || x.turn > 0);
+  document.body.className = [x.look, inside && 'inside', framed && 'framed'].filter(Boolean).join(' ');
+  document.body.style.backgroundImage = x.background && !framed ? `linear-gradient(rgba(0,0,0,${x.shade / 100}),rgba(0,0,0,${x.shade / 100})),url("${x.background}")` : '';
+  if (framed && !frame) { frame = Object.assign(document.createElement('iframe'), {id: 'frame', src: location.pathname + '?in=1#' + key, title: 'Slides'}); document.body.prepend(frame); }
+  if (!framed && frame) { frame.remove(); frame = null; }
+  fit();
+};
+window.addEventListener('resize', fit);
 const load = async () => {
   try {
     const res = await fetch('/public/slides/' + encodeURIComponent(key));
-    if (res.ok) { list = (await res.json()).slides; gone = false; list.forEach(x => { if (x.picture) new Image().src = x.picture; }); }
+    if (res.ok) { const x = await res.json(); list = x.slides; gone = false; dress(x); list.forEach(x => { if (x.picture) new Image().src = x.picture; }); }
     else if (res.status === 404) { list = []; gone = true; }
   } catch (e) { /* no internet: go on with what is here */ }
   if (wait || !timer) next();

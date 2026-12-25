@@ -57,3 +57,6 @@ Set `TEST_DATABASE_URL` to an EMPTY, throw-away PostgreSQL database to test on P
 2. Log in, choose a new password, then delete `INITIAL_ADMIN_PASSWORD`.
 3. For all email (login codes, receipts, reminders) add `SMTP_USER` and `SMTP_PASSWORD`. With Gmail, the password is an app password.
 4. For SMS add `SMS_URL`, the provider's https address with `{to}` and `{text}` in it, and `SMS_KEY` if the address has `{key}`.
+
+## Before the real start
+Bulk import > **Start fresh, keep the members** clears test payments, settings, events and gates in the parts that are ticked. Members, family, photos, cards, subscriptions, paid-up-to dates, monthly fees, staff logins and books stay. It is switched off for ever by **Go live**.

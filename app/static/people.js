@@ -22,7 +22,7 @@ export async function addMemberView() {
       <div class="f" data-field="interests"><span class="l">Interests${need('interests') ? ' <span class="need">*</span>' : ''}</span><div class="lbar" style="margin:0">${L.interests.map(v => `<label><input type="checkbox" class="int" value="${esc(v)}">${esc(v)}</label>`).join('') || '<span class="mu">No interests in the list</span>'}</div></div></section>
     <section class="card"><h2>4. Proposed and seconded</h2><p class="mu">Type a name or number and choose the member from the list. They must be two different active members.</p><div class="fil">${f('proposed_by', 'Proposed by')}${f('seconded_by', 'Seconded by')}</div></section>
     <section class="card"><h2>5. Joining</h2><div class="fil">${field('date_joined', 'Date joined', dateBox('date_joined', today()))}${field('member_number', 'Member number', '<input id="member_number" placeholder="Empty: next number">')}
-      ${field('joining_fee', 'Joining fee in BD, before VAT (if any)', '<input id="joining_fee" type="number" min="0" step="0.001">')}${field('joining_fee_vat', 'VAT on the joining fee', vat('joining_fee_vat'))}</div><p class="mu">Membership starts from the date joined. A joining fee becomes an invoice for the member.</p></section>
+      ${field('joining_fee', 'Joining fee in BD, before VAT (if any)', '<input id="joining_fee" type="number" min="0" step="0.001" placeholder="0.000">')}${field('joining_fee_vat', 'VAT on the joining fee', vat('joining_fee_vat'))}</div><p class="mu">Membership starts from the date joined. A joining fee becomes an invoice for the member.</p></section>
     <div id="ne"></div><div class="lbar"><button class="p go" id="ns">Add member</button>${can('payments.receive') ? '<button type="button" id="np">Add and receive payment</button>' : ''}</div></form></div>`);
   $('same').onchange = () => { $('whatsapp').disabled = $('same').checked; if ($('same').checked) $('whatsapp').value = $('mobile').value; };
   $('mobile').oninput = () => { if ($('same').checked) $('whatsapp').value = $('mobile').value; };
@@ -98,7 +98,7 @@ export async function personView(id) {
   $('ds').onclick = () => press($('ds'), 'de', async () => {
     const body = read();
     await put('/family/' + p.id, body);
-    $('de').innerHTML = '<div class="msg ok">Saved.</div>';
+    go(member);
   });
   sure($('rm'), 'Press again: card and subscriptions stop', () => press($('rm'), 'de', async () => { await post(`/family/${p.id}/remove`); go(member); }));
 }

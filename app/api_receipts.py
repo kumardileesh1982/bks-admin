@@ -15,7 +15,7 @@ from .api_members import today
 from .auth import require, require_any
 from .api_ledgers import check
 from .deps import get_db
-from .pay import Part, parts_of, read, words
+from .pay import Part, read, rows as pay_rows, words
 from .security import _secret
 from .services import BillingError, audit, reverse_payment
 
@@ -120,7 +120,7 @@ def how(no: str, user: m.User = Depends(require_any("payments.receive", "desks.r
     returned = p.reverses_id is not None or s.scalar(select(m.Payment.id).where(m.Payment.reverses_id == p.id)) is not None
     return {"receipt_no": no, "kind": p.kind, "name": p.payer_name or (member.name if member else ""), "member_number": member.member_number if member else None, "party_id": p.party_id,
             "about": p.about, "amount": f"{p.amount:.3f}", "vat_percent": 10 if p.vat else 0, "ledger_id": p.ledger_id, "reference": p.reference, "bills": bills, "returned": returned, "settled": p.settlement_id is not None,
-            "parts": [{"method": k, "amount": f"{v:.3f}", "account_id": a} for k, v, a in parts_of(p)]}
+            "parts": pay_rows(p)}
 
 
 @router.put("/receipts/{no}/how")

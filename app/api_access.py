@@ -44,7 +44,7 @@ def _person(p: dict) -> dict:
     v, o = p["verdict"], p["manual"]
     return {"member_number": p["member_number"], "family_id": p["family_id"], "name": p["name"], "relation": p["relation"], "status": p["status"],
             "paid_up_to": p["paid_up_to"], "plates": p["plates"], "allowed": v.allowed, "reason": v.reason, "until": v.until, "manual": v.manual,
-            "manual_reason": o.reason if v.manual and o else None,
+            "manual_reason": o.reason if v.manual and o else None, "vip": p["vip"],
             "card": "none" if not p["code"] else "ok" if len(p["code"]) <= CARD_MAX else "old"}
 
 
@@ -71,15 +71,15 @@ def overview(totals: bool = False, user: m.User = Depends(require("access.view")
 
 
 @router.get("/access/people")
-def people(q: str = "", state: Literal["all", "allowed", "blocked", "manual"] = "all", vehicles: bool = False,
+def people(q: str = "", state: Literal["all", "allowed", "blocked", "manual", "vip"] = "all", vehicles: bool = False,
            user: m.User = Depends(require("access.view")), s: Session = Depends(get_db)):
     q, plate = q.strip().lower(), clean_plate(q)
-    if len(q) < 2 and state != "manual" and not vehicles:
-        raise HTTPException(422, "Type at least two letters or numbers")
     only = None
     if state == "manual":
         only = [*s.scalars(select(m.AccessOverride.member_id)), *s.scalars(select(m.FamilyMember.member_id).join(m.FamilyOverride, m.FamilyOverride.family_id == m.FamilyMember.id))]
-    elif len(q) >= 2 and not vehicles:
+    elif state == "vip":
+        only = s.scalars(select(m.Member.id).where(m.Member.vip)).all()
+    elif q and not vehicles:
         only = s.scalars(select(m.Member.id).where(or_(m.Member.name.ilike(f"%{q}%"), m.Member.member_number.like(f"{q}%"), m.Member.id.in_(select(m.FamilyMember.member_id).where(m.FamilyMember.name.ilike(f"%{q}%")))))
                          .order_by(m.Member.name).limit(200)).all()
     rows = []
@@ -158,6 +158,21 @@ def clear_override(body: Who, user: m.User = Depends(require("access.manage")), 
     return {"ok": True}
 
 
+class Vip(BaseModel):
+    member_number: str
+    vip: bool
+
+
+@router.put("/access/vip")
+def set_vip(body: Vip, user: m.User = Depends(require("access.manage")), s: Session = Depends(get_db)):
+    """A VIP member and the family may enter when a place is set to VIP only."""
+    member = get_member(s, body.member_number)
+    audit(s, user.username, "member", member.id, "vip", before={"vip": member.vip}, after={"vip": body.vip})
+    member.vip = body.vip
+    s.commit()
+    return {"ok": True}
+
+
 # ---- cards ---------------------------------------------------------------
 @router.get("/members/{member_number}/card.svg")
 def card(member_number: str, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
@@ -217,7 +232,7 @@ class Code(BaseModel):
 def _screen_mode(s: Session) -> tuple[str, int | None]:
     """The entry mode of the main entrance, for the gate check page."""
     row = s.get(m.Setting, "gate_mode")
-    mode, _, event = (row.value if row else "guests_members").partition(":")
+    mode, _, event = (row.value if row else "members").partition(":")
     return mode, int(event) if event else None
 
 
@@ -233,7 +248,7 @@ def modes(user: m.User = Depends(require_any("access.view", "access.check")), s:
 
 
 class Mode(BaseModel):
-    mode: Literal["members", "guests_members", "guests", "reg_members"]
+    mode: Literal["members", "guests_members", "guests", "reg_members", "vip"]
     event_id: int | None = None
     device_id: int | None = None  # empty: the gate check page
 
@@ -258,6 +273,9 @@ def _by_mode(s: Session, mode: str, event_id: int | None, member_id: int | None,
         return None
     if p and event_id and p.event_id != event_id:
         return "Pass is for another event"
+    if mode == "vip":
+        vip = p.vip if p else s.get(m.Member, member_id).vip or any(x.vip and x.member_id == member_id for x, _ in registered(s, today(), event_id))
+        return None if vip else "VIP only"
     if p:
         return "Members only" if mode == "members" else "Registered members only" if mode == "reg_members" and not p.member_id else None
     if mode == "members" or any(x.member_id == member_id for x, _ in registered(s, today(), event_id)):
@@ -311,6 +329,8 @@ def check(body: Code, user: m.User = Depends(require("access.check")), s: Sessio
                 ok, reason, until = False, stop, None
     elif p:
         stop = _by_mode(s, mode, event_id, None, p)
+        if stop == "Members only" and not device and not body.event_id:
+            stop = "This is an event pass. Choose the event on this page first"
         who, (ok, reason) = p.name, (False, stop) if stop else _use_pass(p, s.get(m.Event, p.event_id), body.test)
     elif plate:
         owners = [x for x in everyone(s, today()) if plate in x["plates"]]

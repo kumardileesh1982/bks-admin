@@ -74,7 +74,7 @@ async function newTab(arg) {
   };
   const add = () => {
     n++;
-    $('nl').insertAdjacentHTML('beforeend', `<div class="ln fil"><div class="f" style="grid-column:1/-1"><label for="t${n}">Description</label><input class="t" id="t${n}"></div><div class="f"><label for="q${n}">Quantity</label><input class="q" id="q${n}" type="number" min="0" step="0.01" value="1"></div><div class="f"><label for="r${n}">Rate in BD, before VAT</label><input class="r" id="r${n}" type="number" min="0" step="0.001"></div><div class="f"><label for="v${n}">VAT</label>${vat('v' + n)}</div>${n > 1 ? '<button class="x del">Remove line</button>' : ''}</div>`);
+    $('nl').insertAdjacentHTML('beforeend', `<div class="ln fil"><div class="f" style="grid-column:1/-1"><label for="t${n}">Description</label><input class="t" id="t${n}"></div><div class="f"><label for="q${n}">Quantity</label><input class="q" id="q${n}" type="number" min="0" step="0.01" value="1"></div><div class="f"><label for="r${n}">Rate in BD, before VAT</label><input class="r" id="r${n}" type="number" min="0" step="0.001" placeholder="0.000"></div><div class="f"><label for="v${n}">VAT</label>${vat('v' + n)}</div>${n > 1 ? '<button class="x del">Remove line</button>' : ''}</div>`);
     const box = $('nl').lastElementChild;
     box.oninput = total;
     if (box.querySelector('.del')) box.querySelector('.del').onclick = () => { box.remove(); total(); };
@@ -102,7 +102,7 @@ async function recurringTab() {
       `${D(c.start_date)} to ${c.end_date ? D(c.end_date) : 'no end date'}<div class="mu">${c.next ? 'Next period ' + D(c.next) : 'Ended'}${c.auto_invoice ? ' · invoice made by itself' : ''}</div>`, Number(c.outstanding) ? `<b>${BD(c.outstanding)}</b><div class="mu">${c.periods_due} ${c.periods_due === 1 ? 'period' : 'periods'}</div>` : '<span class="tag ok">Nothing due</span>',
       `<div class="acts">${Number(c.outstanding) ? `<button data-see="${esc(c.payer.name)}">See dues</button>` : ''}${manage && c.next ? `<button class="x" data-end="${c.id}">End</button>` : ''}</div>`]), 'No recurring charges yet.')}</section>
     ${manage ? `<section class="card"><h2>New recurring charge</h2><div class="fil">${field('cp', 'Who pays', '<input id="cp" placeholder="Type the name">', true)}<button id="cn">New payer</button></div><div class="fil">${field('ct', 'Type', `<select id="ct">${options(L.invoice_type, L.invoice_type.find(x => /sign|board/i.test(x)), 'Choose')}</select>`, true)}${field('cl_', 'Ledger', `<select id="cl_">${ledgerOptions(G)}</select>`, true)}${field('ci', 'Description, such as Signboard 12', null, true)}
-      ${field('ca', 'Amount for each period in BD, before VAT', '<input id="ca" type="number" min="0" step="0.001">', true)}${field('cv', 'VAT', vat('cv'), true)}${field('ce', 'Repeats every', `<select id="ce">${options([[1, 'Month'], [3, '3 months'], [6, '6 months'], [12, 'Year']])}</select>`)}
+      ${field('ca', 'Amount for each period in BD, before VAT', '<input id="ca" type="number" min="0" step="0.001" placeholder="0.000">', true)}${field('cv', 'VAT', vat('cv'), true)}${field('ce', 'Repeats every', `<select id="ce">${options([[1, 'Month'], [3, '3 months'], [6, '6 months'], [12, 'Year']])}</select>`)}
       ${field('cs', 'Start date', `<input id="cs" type="date" value="${today()}">`, true)}${field('cd', 'End date (empty: no end)', '<input id="cd" type="date">')}</div><div id="cx"></div><button class="p" id="cg" style="margin-top:14px">Save recurring charge</button></section>` : ''}`;
   document.querySelectorAll('[data-see]').forEach(b => { b.onclick = () => { F = {show: 'open', type: '', q: b.dataset.see}; go('#/invoices/open'); }; });
   document.querySelectorAll('[data-end]').forEach(b => { b.onclick = () => {
@@ -177,7 +177,7 @@ export async function receiptsView() {
 }
 async function changeWindow(no, done) {
   const [x, G] = await Promise.all([api(`/receipts/${encodeURIComponent(no)}/how`), ledgers()]);
-  const d = openDialog(`<h2>${esc(no)}</h2><p class="mu">${esc(x.name)}, ${esc(x.about || 'Subscription')}, ${BD(x.amount)}</p>${x.kind === 'general' ? field('hl', 'Ledger', `<select id="hl">${ledgerOptions(G, x.ledger_id, x.bills.length ? 'Keep the ledger of the invoice' : 'Choose the ledger')}</select>`) : ''}<h2 style="margin-top:18px">Payment mode</h2><div id="hp"></div>${field('hr', 'Cheque or transfer number (optional)', `<input id="hr" value="${esc(x.reference)}">`)}<div id="hx"></div><div class="lbar" style="margin:14px 0 0"><button class="p" id="hg">Save</button><button data-x>Close</button></div><p class="mu">If this day is already sent to Tally, correct it there too.</p>`, 's');
+  const d = openDialog(`<h2>${esc(no)}</h2><p class="mu">${esc(x.name)}, ${esc(x.about || 'Subscription')}, ${BD(x.amount)}</p>${x.kind === 'general' ? field('hl', 'Ledger', `<select id="hl">${ledgerOptions(G, x.ledger_id, x.bills.length ? 'Keep the ledger of the invoice' : 'Choose the ledger')}</select>`) : ''}<h2 style="margin-top:18px">Payment mode</h2><div id="hp"></div>${field('hr', 'Reference number (optional)', `<input id="hr" value="${esc(x.reference)}">`)}<div id="hx"></div><div class="lbar" style="margin:14px 0 0"><button class="p" id="hg">Save</button><button data-x>Close</button></div><p class="mu">If this day is already sent to Tally, correct it there too.</p>`, 's');
   const box = payBox($('hp'), G, () => x.amount, x.parts);
   $('hg').onclick = () => press($('hg'), 'hx', async () => { await put(`/receipts/${encodeURIComponent(no)}/how`, {parts: box.parts(), ledger_id: Number($('hl')?.value) || null, reference: val('hr') || null}); d.close(); done(); });
 }
@@ -198,7 +198,7 @@ export async function receiveView(arg = '') {
   screenBar();
   await (direct ? directReceipt(arg, G) : invoiceReceipt(arg, G));
 }
-const payCard = `<section class="card" style="align-self:start"><h2>Payment</h2><div id="rt" style="margin-bottom:12px"></div><div id="rm"></div>${field('rf', 'Cheque or transfer number (optional)')}<div id="rx"></div><button class="p go" id="rg" style="width:100%;margin-top:14px">Save and make receipt</button></section>`;
+const payCard = `<section class="card" style="align-self:start"><h2>Payment</h2><div id="rt" style="margin-bottom:12px"></div><div id="rm"></div>${field('rf', 'Reference number (optional)')}<div id="rx"></div><button class="p go" id="rg" style="width:100%;margin-top:14px">Save and make receipt</button></section>`;
 /* Save, and ask again when the same receipt was already made today. */
 function saver(make) {
   const save = async force => {
@@ -224,7 +224,7 @@ async function invoiceReceipt(arg, G) {
   };
   const use = first => {
     const same = ready.filter(b => (first.party_id ? b.party_id === first.party_id : !b.party_id && b.payer.number === first.payer.number));
-    $('fp').innerHTML = `<div class="two"><section class="card"><h2>2. ${esc(first.payer.name)}</h2><p class="mu">Tick what is paid. The amount can be lower for a part payment.</p>${same.map(b => `<div class="opt"><input type="checkbox" data-b="${b.id}" id="b${b.id}" ${b.id === first.id ? 'checked' : ''}><label for="b${b.id}" style="flex:1"><b>${b.number}</b> ${esc(b.text)}<div class="mu">${b.period_from ? `${D(b.period_from)} to ${D(b.period_to)} · ` : ''}balance ${BD(b.balance)} · ledger ${esc(G.rows.find(x => x.id === (b.ledger_id || G.by_type[b.type]))?.name || 'not chosen')}</div></label><input data-a="${b.id}" type="number" min="0" step="0.001" max="${b.balance}" value="${b.balance}" aria-label="Amount for ${b.number}" style="width:120px"></div>`).join('')}</section>${payCard}</div>`;
+    $('fp').innerHTML = `<div class="two"><section class="card"><h2>2. ${esc(first.payer.name)}</h2><p class="mu">Tick what is paid. The amount can be lower for a part payment.</p>${same.map(b => `<div class="opt"><input type="checkbox" data-b="${b.id}" id="b${b.id}" ${b.id === first.id ? 'checked' : ''}><label for="b${b.id}" style="flex:1"><b>${b.number}</b> ${esc(b.text)}<div class="mu">${b.period_from ? `${D(b.period_from)} to ${D(b.period_to)} · ` : ''}balance ${BD(b.balance)} · ledger ${esc(G.rows.find(x => x.id === (b.ledger_id || G.by_type[b.type]))?.name || 'not chosen')}</div></label><input data-a="${b.id}" type="number" min="0" step="0.001" placeholder="0.000" max="${b.balance}" value="${b.balance}" aria-label="Amount for ${b.number}" style="width:120px"></div>`).join('')}</section>${payCard}</div>`;
     const chosen = () => [...document.querySelectorAll('[data-b]:checked')].map(c => ({id: Number(c.dataset.b), amount: document.querySelector(`[data-a="${c.dataset.b}"]`).value})).filter(x => x.id);
     const total = () => chosen().reduce((a, x) => a + Number(x.amount), 0), box = payBox($('rm'), G, total);
     const show = () => { $('rt').innerHTML = `<div class="row"><b>Amount received</b><b style="font-size:24px">${BD(total())}</b></div>`; box.show(); };
@@ -243,7 +243,7 @@ async function directReceipt(arg, G) {
   const old = arg.startsWith('again-') ? await api(`/receipts/${encodeURIComponent(arg.slice(6))}/how`) : null;
   let payer = old ? (old.party_id ? {party_id: old.party_id} : old.member_number ? {member_number: old.member_number} : null) : null;
   $('v').innerHTML = `${old ? `<div class="msg wa">Receipt ${esc(old.receipt_no)} is returned. Correct the details and save the new receipt.</div>` : ''}<div class="two"><section class="card"><h2>Received from</h2>${field('rp', 'Company, organisation, individual or member', `<input id="rp" placeholder="Type the name" value="${esc(old?.name)}">`, true)}<p class="mu">Not in the list? Just type the full name.</p>
-      <h2>For</h2><div class="fil">${field('rl_', 'Ledger, such as general function, welfare or building', `<select id="rl_">${ledgerOptions(G, old?.ledger_id)}</select>`, true)}${field('rh', 'On account of', `<input id="rh" value="${esc(old?.about)}">`, true)}${field('ra', 'Amount received in BD', `<input id="ra" type="number" min="0" step="0.001" value="${esc(old?.amount)}">`, true)}${field('rv', 'VAT inside this amount', vat('rv'), true)}</div></section>${payCard}</div>`;
+      <h2>For</h2><div class="fil">${field('rl_', 'Ledger, such as general function, welfare or building', `<select id="rl_">${ledgerOptions(G, old?.ledger_id)}</select>`, true)}${field('rh', 'On account of', `<input id="rh" value="${esc(old?.about)}">`, true)}${field('ra', 'Amount received in BD', `<input id="ra" type="number" min="0" step="0.001" placeholder="0.000" value="${esc(old?.amount)}">`, true)}${field('rv', 'VAT inside this amount', vat('rv'), true)}</div></section>${payCard}</div>`;
   if (old) $('rv').value = String(old.vat_percent);
   const box = payBox($('rm'), G, () => val('ra'), old && old.parts);
   const show = () => { $('rt').innerHTML = `<div class="row"><b>Amount received</b><b style="font-size:24px">${BD(val('ra') || 0)}</b></div>`; box.show(); };
@@ -260,25 +260,73 @@ async function directReceipt(arg, G) {
 }
 
 /* ---------- vouchers ---------- */
+/* The lines of a voucher: several bills for one person, or who received the cash. */
+function lineEditor(el, {G, people, rows = [], change = () => {}}) {
+  let n = 0;
+  el.innerHTML = `<div class="vls"></div><button type="button" class="x" data-more style="padding-left:0">Add another line</button>`;
+  const box = el.querySelector('.vls');
+  const add = (x = {}) => {
+    const k = ++n;
+    box.insertAdjacentHTML('beforeend', `<div class="deskline" data-line>${people ? `<div class="f" style="flex:2;min-width:150px"><label for="vt${k}">Given to <span class="need">*</span></label><input id="vt${k}" class="vt" maxlength="200" value="${esc(x.to)}"></div>` : ''}<div class="f" style="flex:3;min-width:170px"><label for="va${k}">For <span class="need">*</span></label><input id="va${k}" class="va" list="wal" maxlength="300" value="${esc(x.about)}"></div>
+      <div class="f" style="flex:1;min-width:100px"><label for="vb${k}">Bill number</label><input id="vb${k}" class="vb" maxlength="60" value="${esc(x.bill)}"></div><div class="f" style="flex:2;min-width:150px"><label for="vg${k}">Ledger</label><select id="vg${k}" class="vg">${ledgerOptions(G, x.ledger_id, 'Same as the voucher', ['expense', 'other'])}</select></div>
+      <div class="f" style="flex:1;min-width:120px"><label for="vm${k}">Amount in BD <span class="need">*</span></label><input id="vm${k}" class="vm" type="number" min="0" step="0.001" placeholder="0.000" value="${esc(x.amount)}"></div><button type="button" class="x vx">Remove</button></div>`);
+    const line = box.lastElementChild;
+    line.querySelector('.vx').onclick = () => { line.remove(); change(); };
+    return line;
+  };
+  (rows.length ? rows : [{}]).forEach(add);
+  el.querySelector('[data-more]').onclick = () => add().querySelector('input').focus();
+  box.oninput = change;
+  const all = () => [...box.querySelectorAll('[data-line]')].map(l => { const v = c => l.querySelector(c)?.value.trim() || ''; return {to: v('.vt') || null, about: v('.va'), bill: v('.vb') || null, ledger_id: Number(v('.vg')) || null, amount: v('.vm')}; });
+  return {
+    total: () => all().reduce((a, x) => a + (Number(x.amount) || 0), 0),
+    read: () => { const out = all().filter(x => x.to || x.about || x.bill || Number(x.amount)); if (out.some(x => x.about.length < 2 || !Number(x.amount) || people && !x.to)) throw new Error(people ? 'Every line needs given to, for and the amount' : 'Every line needs for and the amount'); return out; },
+  };
+}
 export async function vouchersView() {
   const make = can('vouchers.create'), [L, G] = await Promise.all([lists(), ledgers()]);
-  let party = null;
-  shell(`<div class="lib"><h1>Payment vouchers</h1><p class="mu">For money paid out. The printed voucher has places for the signatures.</p>${make ? `<section class="card"><h2>New voucher</h2><div class="fil">${field('wp', 'Pay to', '<input id="wp" placeholder="Choose or type the name">', true)}${field('wa', 'On account of', `<input id="wa" list="wal"><datalist id="wal">${L.voucher_about.map(v => `<option value="${esc(v)}">`).join('')}</datalist>`, true)}${field('wm', 'Amount in BD', '<input id="wm" type="number" min="0" step="0.001">', true)}${field('wl_', 'Ledger', `<select id="wl_">${ledgerOptions(G, null, 'As set for Tally', ['expense', 'other'])}</select>`)}${field('wr', 'Cheque or transfer number')}</div><h2>Paid by</h2><div id="wt"></div><div id="wx"></div><button class="p" id="wg">Save voucher</button></section>` : ''}
+  let party = null, editor = null, kind = 'one';
+  const about = `<datalist id="wal">${L.voucher_about.map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
+  shell(`<div class="lib"><h1>Payment vouchers</h1><p class="mu">For money paid out. The printed voucher has places for the signatures.</p>${about}${make ? `<section class="card"><h2>New voucher</h2>
+      <div class="lbar" role="radiogroup" aria-label="Kind of voucher">${[['one', 'One payment'], ['many', 'Several bills, one person'], ['give', 'Cash to distribute']].map(([k, n]) => `<label><input type="radio" name="wk" value="${k}" ${k === 'one' ? 'checked' : ''}> ${n}</label>`).join('')}</div><p class="mu" id="wh"></p>
+      <div class="fil">${field('wp', 'Pay to', '<input id="wp" placeholder="Choose or type the name">', true)}${field('wa', 'On account of', '<input id="wa" list="wal">', true)}${field('wm', 'Amount in BD', '<input id="wm" type="number" min="0" step="0.001" placeholder="0.000">', true)}${field('wl_', 'Ledger', `<select id="wl_">${ledgerOptions(G, null, 'As set for Tally', ['expense', 'other'])}</select>`)}${field('wr', 'Reference number (optional)')}</div>
+      <div id="wv" hidden></div><h2>Paid by</h2><div id="wt"></div><div id="wx"></div><button class="p" id="wg">Save voucher</button></section>` : ''}
     <section class="card"><div class="fil">${field('wf', 'From', `<input id="wf" type="date" value="${today(-30)}">`)}${field('wz', 'To', `<input id="wz" type="date" value="${today()}">`)}${field('wq', 'Search')}</div><div id="wl"></div></section></div>`);
+  let shown = [];
   const load = async () => {
     const r = await api('/vouchers?' + new URLSearchParams({q: val('wq'), day_from: val('wf'), day_to: val('wz')}));
     if (!$('wl')) return;
-    $('wl').innerHTML = `<p><b>Paid out: ${BD(r.total)}</b></p>` + table(['Voucher', 'Date', 'Paid to', 'On account of', 'Amount', 'By', ''], r.rows.map(v => [`<b>${v.number}</b>`, D(v.day), esc(v.pay_to), esc(v.about), BD(v.amount), `${esc(v.method_text)}<div class="mu">${esc(v.by)}</div>`, v.cancelled ? `<span class="tag er">Cancelled</span><div class="mu">${esc(v.cancel_reason)}</div>` : `<div class="acts"><a class="btn s" target="_blank" rel="noopener" href="${esc(v.link)}">View / print</a>${make ? `<button class="x" data-c="${v.id}">Cancel</button>` : ''}</div>`]), 'No vouchers in these dates.');
+    shown = r.rows;
+    const rest = v => Number(v.amount) - v.lines.reduce((a, x) => a + Number(x.amount), 0);
+    const detail = v => (v.lines.length ? `<div class="mu">${v.lines.slice(0, 6).map(x => `${x.to ? esc(x.to) + ': ' : ''}${esc(x.about)}${x.bill ? `, bill ${esc(x.bill)}` : ''}, ${x.amount}`).join('<br>')}${v.lines.length > 6 ? `<br>and ${v.lines.length - 6} more` : ''}</div>` : '') + (v.distribute && !v.cancelled && rest(v) > 0.0005 ? `<span class="tag wa">${BD(rest(v))} not in the list yet</span>` : '');
+    $('wl').innerHTML = `<p><b>Paid out: ${BD(r.total)}</b></p>` + table(['Voucher', 'Date', 'Paid to', 'On account of', 'Amount', 'By', ''], r.rows.map(v => [`<b>${v.number}</b>`, D(v.day), esc(v.pay_to), esc(v.about) + detail(v), BD(v.amount), `${esc(v.method_text)}<div class="mu">${esc(v.by)}</div>`, v.cancelled ? `<span class="tag er">Cancelled</span><div class="mu">${esc(v.cancel_reason)}</div>` : `<div class="acts"><a class="btn s" target="_blank" rel="noopener" href="${esc(v.link)}">View / print</a>${make && v.distribute ? `<button data-who="${v.id}">Who received</button>` : ''}${make ? `<button class="x" data-c="${v.id}">Cancel</button>` : ''}</div>`]), 'No vouchers in these dates.');
     document.querySelectorAll('[data-c]').forEach(b => { b.onclick = () => askReason('Cancel this voucher', 'It stays in the list as cancelled.', async reason => { await post(`/vouchers/${b.dataset.c}/cancel`, {reason}); load(); }); });
+    document.querySelectorAll('[data-who]').forEach(b => { b.onclick = () => received(shown.find(v => v.id === Number(b.dataset.who))); });
+  };
+  const received = v => {
+    const d = openDialog(`<h2>Who received the cash: ${esc(v.number)}</h2><p class="mu">${esc(v.pay_to)} took ${BD(v.amount)}. Write each person and amount. You can add more later.</p><div id="ge_"></div><p id="gt_"></p><div id="gx_"></div><div class="lbar" style="margin:14px 0 0"><button class="p" id="gs_">Save the list</button><button data-x>Close</button></div>`);
+    const tell = () => { const x = Number(v.amount) - ed.total(); $('gt_').innerHTML = Math.abs(x) < 0.0005 ? '<b>All the cash is in the list.</b>' : x > 0 ? `<b>${BD(x)}</b> not in the list yet` : `<b>${BD(-x)} too much</b>`; };
+    const ed = lineEditor($('ge_'), {G, people: true, rows: v.lines, change: () => tell()});
+    tell();
+    $('gs_').onclick = () => press($('gs_'), 'gx_', async () => { await put(`/vouchers/${v.id}/lines`, ed.read()); d.close(); await load(); });
   };
   ['wf', 'wz', 'wq'].forEach(i => { $(i).onchange = load; });
   await load();
   if (!make) return;
   const box = payBox($('wt'), G, () => val('wm'));
   $('wm').oninput = box.show;
+  const setKind = () => {
+    kind = document.querySelector('[name=wk]:checked').value;
+    $('wh').textContent = {one: '', many: 'Write each bill or purpose on its own line. The voucher amount is the total of the lines.', give: 'Cash given to one person, who pays it to others. Write who received it now, or later with the button Who received.'}[kind];
+    $('wv').hidden = kind === 'one'; $('wm').readOnly = kind === 'many';
+    if (kind === 'one') { $('wv').innerHTML = ''; editor = null; return; }
+    editor = lineEditor($('wv'), {G, people: kind === 'give', change: () => { if (kind === 'many') { $('wm').value = editor.total().toFixed(3); box.show(); } }});
+    if (kind === 'many') { $('wm').value = '0.000'; box.show(); }
+  };
+  document.querySelectorAll('[name=wk]').forEach(x => { x.onchange = setKind; });
   $('wp').addEventListener('input', () => { party = null; });
   payerField($('wp'), (p, name) => { party = p.party_id; $('wp').value = name; }, {members: false});
-  const save = async force => { const v = await post('/vouchers', {pay_to: val('wp'), party_id: party, about: val('wa'), amount: val('wm'), parts: box.parts(), ledger_id: Number(val('wl_')) || null, reference: val('wr') || null, force}); await vouchersView(); $('wx').innerHTML = `<div class="msg ok">Voucher ${v.number} saved. <a target="_blank" rel="noopener" href="${esc(v.link)}">View / print</a></div>`; };
+  const save = async force => { const v = await post('/vouchers', {pay_to: val('wp'), party_id: party, about: val('wa'), amount: val('wm'), parts: box.parts(), ledger_id: Number(val('wl_')) || null, reference: val('wr') || null, lines: editor ? editor.read() : [], distribute: kind === 'give', force}); await vouchersView(); $('wx').innerHTML = `<div class="msg ok">Voucher ${v.number} saved. <a target="_blank" rel="noopener" href="${esc(v.link)}">View / print</a></div>`; };
   $('wg').onclick = async () => {
     const e = await press($('wg'), 'wx', () => { if (!val('wp') || !val('wa') || !Number(val('wm'))) throw new Error('Fill in pay to, on account of and the amount'); return save(false); });
     if (e?.status === 409) { $('wx').insertAdjacentHTML('beforeend', '<button id="wo">Save anyway</button>'); $('wo').onclick = () => press($('wo'), 'wx', () => save(true)); }
@@ -320,7 +368,7 @@ function deskWindow(desk, service, G) {
   const addRow = first => {
     const n = ++count;
     $('dit').insertAdjacentHTML('beforeend', `<div class="deskline" data-row><div class="f" style="flex:2;min-width:170px"><label for="it${n}">Item <span class="need">*</span></label><select id="it${n}" class="it">${options(choices, first, 'Select the item')}</select></div><div class="f icw" style="flex:2;min-width:170px"><label for="ic${n}">Write the item <span class="need">*</span></label><input id="ic${n}" class="ic" maxlength="100"></div>
-      <div class="f iqw" style="width:100px"><label for="iq${n}">Quantity</label><input id="iq${n}" class="iq" type="number" min="1" max="1000" value="1"></div><div class="f ipw"><span class="l">Price</span><b class="ip"></b></div><div class="f iaw" style="flex:1;min-width:140px"><label for="ia${n}">Amount in BD <span class="need">*</span></label><input id="ia${n}" class="ia" type="number" min="0" step="0.001" inputmode="decimal" style="font-weight:700"></div>${n > 1 ? '<button type="button" class="x ix">Remove</button>' : ''}</div>`);
+      <div class="f iqw" style="width:100px"><label for="iq${n}">Quantity</label><input id="iq${n}" class="iq" type="number" min="1" max="1000" value="1"></div><div class="f ipw"><span class="l">Price</span><b class="ip"></b></div><div class="f iaw" style="flex:1;min-width:140px"><label for="ia${n}">Amount in BD <span class="need">*</span></label><input id="ia${n}" class="ia" type="number" min="0" step="0.001" placeholder="0.000" inputmode="decimal" style="font-weight:700"></div>${n > 1 ? '<button type="button" class="x ix">Remove</button>' : ''}</div>`);
     const box = $('dit').lastElementChild, q = s => box.querySelector(s);
     const sync = () => { const v = q('.it').value, x = v === '*' ? {} : rule(v); q('.icw').hidden = v !== '*'; q('.iqw').hidden = !x.quantity; q('.ipw').hidden = !x.price; q('.iaw').hidden = !!x.price; q('.ip').textContent = x.price ? 'BD ' + Number(x.price).toFixed(3) : ''; };
     q('.it').onchange = sync; sync();

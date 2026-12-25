@@ -7,7 +7,7 @@ export const words = r => (r[0].toUpperCase() + r.slice(1)).replaceAll('_', ' ')
 export const D = iso => iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '';
 export const BD = v => 'BD\u00a0' + Number(v).toFixed(3);
 export const today = (add = 0) => new Date(Date.now() + add * 864e5).toLocaleDateString('en-CA', {timeZone: 'Asia/Bahrain'});
-export const METHODS = [['cash', 'Cash'], ['benefitpay', 'BenefitPay'], ['card', 'Card'], ['bank', 'Bank transfer']];
+export const METHODS = [['cash', 'Cash'], ['benefitpay', 'BenefitPay'], ['card', 'Card'], ['bank', 'Bank transfer'], ['cheque', 'Cheque']];
 export const METHOD = {...Object.fromEntries(METHODS), split: 'Split payment'};
 export const options = (list, now, blank) => (blank == null ? '' : `<option value="">${blank}</option>`) + list.map(x => (Array.isArray(x) ? x : [x, x])).map(([v, n]) => `<option value="${esc(v)}" ${String(v) === String(now ?? '') ? 'selected' : ''}>${esc(n)}</option>`).join('');
 export const field = (id, label, input, need = false) => `<div class="f" data-field="${id}"><label for="${id}">${label}${need ? ' <span class="need" aria-label="required">*</span>' : ''}</label>${input || `<input id="${id}">`}</div>`;
@@ -64,30 +64,38 @@ export const ledgerOptions = (L, now, blank = 'Choose the ledger', kinds = ['inc
 /* How it is paid: one method, or split over several. total() gives the amount to pay. */
 export function payBox(el, L, total, start) {
   const banks = L.rows.filter(x => x.kind === 'bank' && x.active);
-  let rows = start?.length ? start.map(x => ({m: x.method, a: x.amount, b: x.account_id || ''})) : [{m: 'cash', a: '', b: ''}], bank = '';
-  const id = 'pb' + Math.random().toString(36).slice(2, 7), left = () => (Number(total()) || 0) - rows.reduce((s, r) => s + (Number(r.a) || 0), 0);
-  const bankPick = (r, i) => (banks.length && r.m !== 'cash' ? `<select data-b="${i}" aria-label="Bank account">${options(banks.map(x => [x.id, x.name + (x.purpose ? ` (${x.purpose})` : '')]), r.b, r.m === 'bank' ? 'Choose the bank account' : 'Bank account (optional)')}</select>` : '');
+  let rows = start?.length ? start.map(x => ({m: x.method, a: x.amount, b: x.account_id || '', r: x.ref || ''})) : [{m: 'cash', a: '', b: '', r: ''}], bank = '', auto = -1;  // auto: the row that takes the rest
+  const id = 'pb' + Math.random().toString(36).slice(2, 7), sum = skip => rows.reduce((s, r, i) => s + (i === skip ? 0 : Number(r.a) || 0), 0), left = () => (Number(total()) || 0) - sum(-1);
+  const more_ = (r, i) => (r.m === 'cheque' ? `<input data-r="${i}" value="${esc(r.r)}" maxlength="60" placeholder="Cheque number and bank" aria-label="Cheque number and bank">` : '')
+    + (banks.length && r.m !== 'cash' ? `<select data-b="${i}" aria-label="Bank account">${options(banks.map(x => [x.id, x.name + (x.purpose ? ` (${x.purpose})` : '')]), r.b, r.m === 'bank' ? 'Choose the bank account' : 'Bank account (optional)')}</select>` : '');
   const draw = () => {
-    el.innerHTML = rows.length === 1 ? `<div class="lbar" role="radiogroup" aria-label="Payment mode" style="margin-bottom:8px">${METHODS.map(([v, n]) => `<label><input type="radio" name="${id}" value="${v}" ${rows[0].m === v ? 'checked' : ''}> ${n}</label>`).join('')}</div>${bankPick(rows[0], 0)}<button type="button" class="lnk" data-split style="margin-top:8px">Split the payment, such as cash and BenefitPay</button>`
-      : `${rows.map((r, i) => `<div class="split"><select data-m="${i}" aria-label="Payment mode">${options(METHODS, r.m)}</select><input data-a="${i}" type="number" min="0" step="0.001" value="${esc(r.a)}" placeholder="Amount" aria-label="Amount">${bankPick(r, i)}<button type="button" class="lnk" data-x="${i}">Remove</button></div>`).join('')}<div class="tabs" style="margin-top:8px"><button type="button" class="lnk" data-add>Add another</button><span class="mu" data-left></span></div>`;
+    el.innerHTML = rows.length === 1 ? `<div class="lbar" role="radiogroup" aria-label="Payment mode" style="margin-bottom:8px">${METHODS.map(([v, n]) => `<label><input type="radio" name="${id}" value="${v}" ${rows[0].m === v ? 'checked' : ''}> ${n}</label>`).join('')}</div><div class="split">${more_(rows[0], 0)}</div><button type="button" class="lnk" data-split style="margin-top:8px">Split the payment, such as cash and BenefitPay</button>`
+      : `${rows.map((r, i) => `<div class="split"><select data-m="${i}" aria-label="Payment mode">${options(METHODS, r.m)}</select><input data-a="${i}" type="number" min="0" step="0.001" value="${Number(r.a) ? Number(r.a).toFixed(3) : esc(r.a)}" placeholder="0.000" aria-label="Amount">${more_(r, i)}<button type="button" class="lnk" data-x="${i}">Remove</button></div>`).join('')}<div class="tabs" style="margin-top:8px"><button type="button" class="lnk" data-add>Add another</button><span class="mu" data-left></span></div>`;
     el.querySelectorAll(`[name="${id}"]`).forEach(x => { x.onchange = () => { rows[0].m = x.value; rows[0].b = x.value === 'bank' ? bank : ''; draw(); }; });
     el.querySelectorAll('[data-m]').forEach(x => { x.onchange = () => { const r = rows[x.dataset.m]; r.m = x.value; r.b = r.m === 'bank' ? bank : ''; draw(); }; });
     el.querySelectorAll('[data-b]').forEach(x => { x.onchange = () => { rows[x.dataset.b].b = x.value; }; });
-    el.querySelectorAll('[data-a]').forEach(x => { x.oninput = () => { rows[x.dataset.a].a = x.value; const last = rows.length - 1; if (Number(x.dataset.a) !== last) { rows[last].a = ''; const rest = left(); rows[last].a = rest > 0 ? rest.toFixed(3) : ''; el.querySelector(`[data-a="${last}"]`).value = rows[last].a; } show(); }; });
-    el.querySelectorAll('[data-x]').forEach(x => { x.onclick = () => { rows.splice(Number(x.dataset.x), 1); if (rows.length === 1) rows[0].a = ''; draw(); }; });
-    const more = () => { const m = METHODS.map(x => x[0]).find(k => !rows.some(r => r.m === k)) || 'bank', rest = left(); rows.push({m, a: rows.length > 1 && rest > 0 ? rest.toFixed(3) : '', b: ''}); draw(); };
+    el.querySelectorAll('[data-r]').forEach(x => { x.oninput = () => { rows[x.dataset.r].r = x.value; }; });
+    el.querySelectorAll('[data-a]').forEach(x => { x.oninput = () => { const i = Number(x.dataset.a), last = rows.length - 1; rows[i].a = x.value; auto = rows.length === 2 ? 1 - i : i === last ? -1 : last; show(); }; });
+    el.querySelectorAll('[data-x]').forEach(x => { x.onclick = () => { rows.splice(Number(x.dataset.x), 1); auto = rows.length === 2 ? 1 : -1; if (rows.length === 1) rows[0].a = ''; draw(); }; });
+    const more = () => { const m = METHODS.map(x => x[0]).find(k => !rows.some(r => r.m === k)) || 'bank'; if (rows.length === 1) rows[0].a = ''; rows.push({m, a: '', b: '', r: ''}); auto = rows.length - 1; draw(); el.querySelector(rows.length === 2 ? '[data-a="0"]' : `[data-a="${auto}"]`).focus(); };
     el.querySelectorAll('[data-split],[data-add]').forEach(x => { x.onclick = more; });
     show();
   };
-  const show = () => { const x = el.querySelector('[data-left]'), rest = left(); if (x) x.textContent = Math.abs(rest) < 0.0005 ? 'Adds up to the total' : rest > 0 ? `${BD(rest)} still to enter` : `${BD(-rest)} too much`; };
+  const show = () => {
+    if (rows.length > 1 && rows[auto]) { rows[auto].a = Math.max(0, (Number(total()) || 0) - sum(auto)).toFixed(3); const i = el.querySelector(`[data-a="${auto}"]`); if (i) i.value = rows[auto].a; }
+    const x = el.querySelector('[data-left]'), rest = left();
+    if (x) x.textContent = Math.abs(rest) < 0.0005 ? 'Adds up to the total' : rest > 0 ? `${BD(rest)} still to enter` : `${BD(-rest)} too much`;
+  };
   draw();
   return {
     show,
     useBank: b => { bank = b || ''; rows.forEach(r => { if (r.m === 'bank') r.b = bank; }); draw(); },
     parts: () => {
-      if (rows.some(r => r.m === 'bank' && !r.b) && banks.length) throw new Error('Choose the bank account');
+      const used = rows.length > 1 ? rows.filter(r => Number(r.a)) : rows;
+      if (!used.length) throw new Error('Write the amounts of the split');
+      if (used.some(r => r.m === 'bank' && !r.b) && banks.length) throw new Error('Choose the bank account');
       if (rows.length > 1 && Math.abs(left()) > 0.0005) throw new Error(`The split must add up to ${BD(total())}`);
-      return rows.map(r => ({method: r.m, account_id: Number(r.b) || null, ...(rows.length > 1 ? {amount: r.a} : {})}));
+      return used.map(r => ({method: r.m, account_id: Number(r.b) || null, ...(r.m === 'cheque' && r.r.trim() ? {ref: r.r.trim()} : {}), ...(used.length > 1 ? {amount: r.a} : {})}));
     },
   };
 }

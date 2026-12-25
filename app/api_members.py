@@ -73,11 +73,11 @@ def profile(member_number: str, user: m.User = Depends(require("members.view")),
 @router.get("/members/{member_number}/payment-preview")
 def payment_preview(member_number: str, months: int = 1, codes: str = "", _: m.User = Depends(require("payments.receive")),
                     s: Session = Depends(get_db)):
-    if not 1 <= months <= 60:
-        raise HTTPException(422, "Months must be between 1 and 60")
+    if not 0 <= months <= 60:
+        raise HTTPException(422, "Months must be between 1 and 60, or 0 for everything outstanding")
     member = get_member(s, member_number)
     try:
-        result = preview_payment(s, member, months, [c for c in codes.split(",") if c] or None)
+        result = preview_payment(s, member, months, [c for c in codes.split(",") if c] or None, today())
     except BillingError as e:
         raise HTTPException(422, str(e))
     finally:
@@ -86,7 +86,7 @@ def payment_preview(member_number: str, months: int = 1, codes: str = "", _: m.U
 
 
 class PaymentIn(BaseModel):
-    months: int = Field(ge=1, le=60)
+    months: int = Field(ge=0, le=60)  # 0: everything outstanding
     codes: list[str]
     method: str | None = None
     parts: list[Part] | None = Field(None, max_length=6)  # one or more methods; more than one is a split payment
@@ -101,7 +101,7 @@ def pay(member_number: str, body: PaymentIn, request: Request, tasks: Background
     s.execute(select(m.Member.id).where(m.Member.id == member.id).with_for_update())
     day = today()
     try:
-        amount = preview_payment(s, member, body.months, body.codes)["amount_due"]
+        amount = preview_payment(s, member, body.months, body.codes, day)["amount_due"]
         how = read(s, body.parts, body.method, Decimal(amount))
         payment = receive_payment(s, member, amount, how["method"], day, next_receipt_no(s, day), user.username, split=how["split"], account_id=how["account_id"],
                                   months=body.months, codes=body.codes, force=body.force)

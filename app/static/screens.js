@@ -93,6 +93,7 @@ export async function reviewView() {
 addEventListener('pagehide', () => { if (last?.type === 'review') line.postMessage({type: 'clear'}); });  // private details do not stay on the wall
 
 /* ---------- screens and notices ---------- */
+const LOOKS = [['green', 'BKS green'], ['night', 'Night blue'], ['maroon', 'Maroon'], ['gold', 'Festival gold'], ['light', 'Light'], ['picture', 'My picture']];
 const SHOW = [['events', 'Public events with brochure'], ['offers', 'Privilege offers with posters'], ['notices', 'Announcements'], ['sponsors', 'Board sponsors']];
 export async function screensView(tab = 'halls') {
   const list = [['halls', 'Hall screens'], ['notices', 'Notices'], ['sponsors', 'Sponsor logos'], ['computer', 'This computer']];
@@ -114,12 +115,19 @@ async function halls() {
   each('r', (b, d) => sure(b, 'Press again to remove', () => press(b, 'he', async () => { await post(`/displays/${d.id}/remove`); await halls(); })));
 }
 function hallForm(d) {
-  const c = d?.config || {events: {on: true, seconds: 10}, offers: {on: true, seconds: 8}, notices: {on: true, seconds: 8}, sponsors: {on: true, seconds: 6}, venue: true, picture: true, sponsor: true};
+  const c = d?.config || {events: {on: true, seconds: 10}, offers: {on: true, seconds: 8}, notices: {on: true, seconds: 8}, sponsors: {on: true, seconds: 6}, venue: true, picture: true, sponsor: true, look: 'green', shade: 45, layout: 'auto', width: 1920, height: 1080, turn: 0};
   const w = openDialog(`<h2>${d ? 'Change the screen' : 'Add a screen'}</h2>${field('hn', 'Name', `<input id="hn" value="${esc(d?.name || '')}" placeholder="Conference hall">`, true)}<h2 style="margin-top:18px">What plays</h2>${SHOW.map(([k, n]) => `<div class="row"><label><input type="checkbox" id="h_${k}" ${c[k].on ? 'checked' : ''}>${n}</label><label><input type="number" id="n_${k}" min="3" max="120" value="${c[k].seconds}" style="width:90px"> seconds</label></div>`).join('')}
-    <h2 style="margin-top:18px">Details on the slides</h2>${[['venue', 'Time and venue'], ['picture', 'Picture or brochure'], ['sponsor', 'Sponsor name on offers']].map(([k, n]) => `<label class="opt"><input type="checkbox" id="h_${k}" ${c[k] ? 'checked' : ''}>${n}</label>`).join('')}<div id="hx"></div><div class="lbar" style="margin:14px 0 0"><button class="p" id="hg">Save</button><button data-x>Close</button></div>`, 's');
+    <h2 style="margin-top:18px">Details on the slides</h2>${[['venue', 'Time and venue'], ['picture', 'Picture or brochure'], ['sponsor', 'Sponsor name on offers']].map(([k, n]) => `<label class="opt"><input type="checkbox" id="h_${k}" ${c[k] ? 'checked' : ''}>${n}</label>`).join('')}<h2 style="margin-top:18px">Background</h2><div class="looks" role="radiogroup" aria-label="Background">${LOOKS.map(([k, n]) => `<label class="look ${k}"><input type="radio" name="hk" value="${k}" ${c.look === k ? 'checked' : ''}>${n}</label>`).join('')}</div>
+    <div id="hpic" style="margin-top:10px">${d?.background ? `<img src="${esc(d.background)}?t=${Date.now()}" alt="Present background" style="max-width:180px;border-radius:8px;display:block;margin-bottom:8px">` : ''}${field('hf', d?.background ? 'Change the picture' : 'Picture', '<input id="hf" type="file" accept="image/*">')}${field('hs', 'Darken the picture, so the words are easy to read', `<input id="hs" type="range" min="0" max="80" step="5" value="${c.shade}">`)}</div>
+    <h2 style="margin-top:18px">Shape of the screen</h2><div class="fil" style="margin:0">${field('hl_', 'Shape', `<select id="hl_">${options([['auto', 'Fill the whole screen'], ['wide', 'Horizontal, 1920 x 1080'], ['tall', 'Vertical, 1080 x 1920'], ['custom', 'My own size']], c.layout)}</select>`)}<div id="hw_" class="fil" style="margin:0">${field('hw', 'Width in pixels', `<input id="hw" type="number" min="200" max="8000" value="${c.width}">`)}${field('hh', 'Height in pixels', `<input id="hh" type="number" min="200" max="8000" value="${c.height}">`)}</div>${field('ht', 'Turn the picture', `<select id="ht">${options([[0, 'No'], [90, 'To the right'], [270, 'To the left']], c.turn)}</select>`)}</div><p class="mu">Turn it only when a TV hangs on its side and the picture lies down.</p>
+    <div id="hx"></div><div class="lbar" style="margin:14px 0 0"><button class="p" id="hg">Save</button><button data-x>Close</button></div>`, 's');
+  const look = () => w.querySelector('[name=hk]:checked').value, sync = () => { $('hpic').hidden = look() !== 'picture'; $('hw_').hidden = val('hl_') !== 'custom'; };
+  w.querySelectorAll('[name=hk]').forEach(x => { x.onchange = sync; }); $('hl_').onchange = sync; sync();
   $('hg').onclick = () => press($('hg'), 'hx', async () => {
-    const body = {name: val('hn'), ...Object.fromEntries(SHOW.map(([k]) => [k, {on: $('h_' + k).checked, seconds: Number(val('n_' + k))}])), ...Object.fromEntries(['venue', 'picture', 'sponsor'].map(k => [k, $('h_' + k).checked]))};
-    await (d ? put('/displays/' + d.id, body) : post('/displays', body)); w.close(); await halls();
+    if (look() === 'picture' && !d?.background && !$('hf').files[0]) throw new Error('Choose the picture for the background');
+    const image = look() === 'picture' && $('hf').files[0] ? await jpeg($('hf').files[0], 1920) : null;
+    const body = {name: val('hn'), look: look(), shade: Number(val('hs')), layout: val('hl_'), width: Number(val('hw')) || 1920, height: Number(val('hh')) || 1080, turn: Number(val('ht')), ...Object.fromEntries(SHOW.map(([k]) => [k, {on: $('h_' + k).checked, seconds: Number(val('n_' + k))}])), ...Object.fromEntries(['venue', 'picture', 'sponsor'].map(k => [k, $('h_' + k).checked]))};
+    const saved = await (d ? put('/displays/' + d.id, body) : post('/displays', body)); if (image) await put(`/displays/${saved.id}/background`, {image}); w.close(); await halls();
   });
 }
 async function notices() {

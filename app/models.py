@@ -38,6 +38,7 @@ class Member(Base):
     date_joined: Mapped[date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(10), default="active")  # active, on_hold, left
     access_manual_until: Mapped[date | None] = mapped_column(Date)
+    vip: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # may enter in the VIP mode
     extra: Mapped[dict | None] = mapped_column(JSON)  # family, emergency contacts, vehicles etc.
     subscriptions: Mapped[list["MemberSubscription"]] = relationship(back_populates="member")
 
@@ -137,7 +138,7 @@ class Payment(Base):
     member_id: Mapped[int | None] = mapped_column(ForeignKey("members.id"))
     payer_name: Mapped[str | None] = mapped_column(String(200))
     amount: Mapped[Decimal] = mapped_column(Money)
-    method: Mapped[str] = mapped_column(String(20))  # cash, card, benefitpay, bank
+    method: Mapped[str] = mapped_column(String(20))  # cash, card, benefitpay, bank, cheque, split
     paid_on: Mapped[date] = mapped_column(Date)
     receipt_no: Mapped[str] = mapped_column(String(30), unique=True)
     reverses_id: Mapped[int | None] = mapped_column(ForeignKey("payments.id"))
@@ -270,6 +271,7 @@ class EventPass(Base):
     code: Mapped[str | None] = mapped_column(String(40), unique=True)
     used: Mapped[bool] = mapped_column(Boolean, default=False)
     member_id: Mapped[int | None] = mapped_column(Integer)  # when a member registered
+    vip: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     answers: Mapped[dict | None] = mapped_column(JSON)
 
 
@@ -301,7 +303,7 @@ class AccessDevice(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_seen: Mapped[int | None] = mapped_column(Integer)  # unix seconds
     last_error: Mapped[str | None] = mapped_column(String(300))
-    mode: Mapped[str] = mapped_column(String(20), default="guests_members", server_default="guests_members")  # who may enter here
+    mode: Mapped[str] = mapped_column(String(20), default="members", server_default="members")  # who may enter here
     event_id: Mapped[int | None] = mapped_column(Integer)  # only registrations of this event count
     synced: Mapped[int | None] = mapped_column(Integer)  # people or plates now held by the device
 
@@ -516,6 +518,8 @@ class Voucher(Base):
     cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
     cancel_reason: Mapped[str | None] = mapped_column(String(300))
     created_by: Mapped[str] = mapped_column(String(100))
+    lines: Mapped[list | None] = mapped_column(JSON)  # several bills, or who received the cash: [{to, about, bill, amount, ledger_id}]
+    distribute: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class Desk(Base):

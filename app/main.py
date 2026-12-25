@@ -108,7 +108,7 @@ app.include_router(photos_router)
 async def headers(request, call_next):
     res = await call_next(request)
     res.headers["X-Content-Type-Options"] = "nosniff"
-    res.headers["X-Frame-Options"] = "DENY"
+    res.headers["X-Frame-Options"] = "SAMEORIGIN" if request.url.path == "/static/slides.html" else "DENY"  # a hall screen of a chosen size is drawn inside its own page
     res.headers["Referrer-Policy"] = "same-origin"
     if request.url.path.startswith("/static/"):
         res.headers["Cache-Control"] = "no-cache"  # browsers check for a new version, so an update shows at once

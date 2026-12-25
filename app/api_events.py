@@ -56,7 +56,7 @@ class EventIn(BaseModel):
     venue: str = Field(min_length=2, max_length=100)
     starts: str = Field(pattern=TIME)
     ends: str = Field(pattern=TIME)
-    entry: Literal["members", "guests_members", "guests", "reg_members", "open"] = "guests_members"
+    entry: Literal["members", "guests_members", "guests", "reg_members", "vip", "open"] = "guests_members"
     crowd: int | None = Field(None, ge=1, le=100000)
     facilities: list[str] = Field([], max_length=50)
     public: bool = False
@@ -73,6 +73,7 @@ class Registration(BaseModel):
     mobile: str = Field(min_length=6, max_length=20)
     persons: int = Field(1, ge=1, le=20)
     member_number: str | None = Field(None, max_length=20)
+    vip: bool = False  # only staff can set this
     answers: dict[str, str] = Field({}, max_length=20)
 
 
@@ -104,7 +105,7 @@ def _check(s: Session, body: EventIn, own: int = 0):
 
 def _values(body: EventIn) -> dict:
     v = body.model_dump(exclude={"form"})
-    return {**v, "end_day": body.end_day or body.day, "needs_pass": body.entry in ("guests_members", "guests", "reg_members"), "form": (body.form or Form()).model_dump()}
+    return {**v, "end_day": body.end_day or body.day, "needs_pass": body.entry in ("guests_members", "guests", "reg_members", "vip"), "form": (body.form or Form()).model_dump()}
 
 
 def form_of(e: m.Event) -> Form:
@@ -151,7 +152,7 @@ def events(past: bool = False, user: m.User = Depends(VIEW), s: Session = Depend
 def event(event_id: int, user: m.User = Depends(VIEW), s: Session = Depends(get_db)):
     e = _get(s, event_id)
     numbers = dict(s.execute(select(m.Member.id, m.Member.member_number).where(m.Member.id.in_(select(m.EventPass.member_id).where(m.EventPass.event_id == e.id)))).all())
-    passes = [{"id": p.id, "member_number": numbers.get(p.member_id), "answers": p.answers or {}, "name": p.name, "mobile": p.mobile, "persons": p.persons, "status": p.status, "code": p.code, "used": p.used}
+    passes = [{"id": p.id, "member_number": numbers.get(p.member_id), "answers": p.answers or {}, "name": p.name, "mobile": p.mobile, "persons": p.persons, "status": p.status, "code": p.code, "used": p.used, "vip": p.vip}
               for p in s.scalars(select(m.EventPass).where(m.EventPass.event_id == e.id).order_by(m.EventPass.name))]
     return {**_event(e, _counts(s, m.EventPass.event_id == e.id), s.get(m.Picture, ("event", e.id)) is not None), "passes": passes,
             "bills": bills_for(s, m.Bill.event_id == e.id) if allowed(user.role, "billing.view") else []}
@@ -208,8 +209,8 @@ def event_file(event_id: int, user: m.User = Depends(require("events.manage")), 
     s.commit()
     labels = list(dict.fromkeys([f.label for f in form_of(e).fields] + [k for p in rows for k in (p.answers or {})]))
     numbers = dict(s.execute(select(m.Member.id, m.Member.member_number)).all())
-    return excel(["Name", "Mobile", "Member number", "Persons", "Status", "Entered", *labels],
-                 [[p.name, p.mobile, numbers.get(p.member_id), p.persons, p.status.capitalize(), "Yes" if p.used else "", *((p.answers or {}).get(k) for k in labels)] for p in rows])
+    return excel(["Name", "Mobile", "Member number", "Persons", "VIP", "Status", "Entered", *labels],
+                 [[p.name, p.mobile, numbers.get(p.member_id), p.persons, "Yes" if p.vip else "", p.status.capitalize(), "Yes" if p.used else "", *((p.answers or {}).get(k) for k in labels)] for p in rows])
 
 
 def _answers(form: Form, given: dict[str, str]) -> dict[str, str]:
@@ -232,7 +233,7 @@ def _answers(form: Form, given: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def _register(s: Session, e: m.Event, body: Registration, member: m.Member | None):
+def _register(s: Session, e: m.Event, body: Registration, member: m.Member | None, vip: bool = False):
     form = form_of(e)
     if e.cancelled or e.end_day < today():
         raise HTTPException(409, "Registration is closed")
@@ -244,7 +245,7 @@ def _register(s: Session, e: m.Event, body: Registration, member: m.Member | Non
         raise HTTPException(422, f"At most {form.max_persons} persons in one registration")
     if s.scalar(select(m.EventPass.id).where(m.EventPass.event_id == e.id, m.EventPass.mobile == body.mobile, m.EventPass.status != "cancelled")):
         raise HTTPException(409, "This mobile number is already registered")
-    s.add(m.EventPass(event_id=e.id, name=member.name if member else body.name, mobile=body.mobile, persons=body.persons, member_id=member.id if member else None, answers=_answers(form, body.answers)))
+    s.add(m.EventPass(event_id=e.id, name=member.name if member else body.name, mobile=body.mobile, persons=body.persons, member_id=member.id if member else None, vip=vip, answers=_answers(form, body.answers)))
 
 
 def _active(member: m.Member) -> m.Member:
@@ -255,7 +256,7 @@ def _active(member: m.Member) -> m.Member:
 
 @router.post("/events/{event_id}/registrations", status_code=201)
 def register(event_id: int, body: Registration, user: m.User = Depends(require("events.manage")), s: Session = Depends(get_db)):
-    _register(s, _get(s, event_id), body, _active(get_member(s, body.member_number)) if body.member_number else None)
+    _register(s, _get(s, event_id), body, _active(get_member(s, body.member_number)) if body.member_number else None, body.vip)
     s.commit()
     return {"ok": True}
 
@@ -316,6 +317,7 @@ def import_registrations(event_id: int, file: UploadFile = File(...), user: m.Us
     mobile = find(["mobile", "phone", "whatsapp", "contact"])[:1]
     count = [i for i in find(["person", "guest", "how many", "number of", "seats", "attending"]) if i not in names + mobile][:1]
     card = [i for i in find(["member"]) if any(w in head[i] for w in ("no", "number", "id", "#")) and i not in names + mobile + count][:1]
+    star = [i for i, h in enumerate(head) if h == "vip"]
     extra = {f.label: next((i for i, h in enumerate(head) if h == f.label.lower()), None) for f in form_of(e).fields}
     members = {x.member_number: x for x in s.scalars(select(m.Member).where(m.Member.status == "active"))} if card else {}
     if not names or not mobile:
@@ -339,7 +341,7 @@ def import_registrations(event_id: int, file: UploadFile = File(...), user: m.Us
         else:
             seen.add(number)
             who = members.get(_txt(row[card[0]])) if card else None
-            s.add(m.EventPass(event_id=event_id, name=name[:200], mobile=number, persons=persons, member_id=who.id if who else None,
+            s.add(m.EventPass(event_id=event_id, name=name[:200], mobile=number, persons=persons, member_id=who.id if who else None, vip=bool(star) and (_txt(row[star[0]]) or "").lower() in ("yes", "y", "1", "vip"),
                               answers={k: str(_txt(row[i]))[:500] for k, i in extra.items() if i is not None and _txt(row[i])}))
             added += 1
     audit(s, user.username, "event", event_id, "import", after={"added": added})
@@ -374,12 +376,14 @@ def issue_all(event_id: int, user: m.User = Depends(require("passes.issue")), s:
 @router.post("/passes/{pass_id}/{action}")
 def pass_action(pass_id: int, action: str, user: m.User = Depends(require("passes.issue")), s: Session = Depends(get_db)):
     p = s.get(m.EventPass, pass_id)
-    if p is None or action not in ("issue", "cancel"):
+    if p is None or action not in ("issue", "cancel", "vip", "not-vip"):
         raise HTTPException(404, "Not found")
     if action == "issue":
         _issue(s, p)
-    else:
+    elif action == "cancel":
         p.status = "cancelled"
+    else:
+        p.vip = action == "vip"
     audit(s, user.username, "event_pass", p.id, action)
     s.commit()
     return {"status": p.status}

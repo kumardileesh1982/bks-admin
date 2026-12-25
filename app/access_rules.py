@@ -5,7 +5,8 @@ The screens, the QR check, the door devices and the number plate cameras all use
 2. A manual allow or block by staff, until its end date.
 3. Otherwise the membership must be paid, counting the grace days.
 4. Family follows the member. A child's card also stops after the age limit (25, a setting).
-5. The entry mode of a door or an event decides whether members, registered guests, or only registered people may enter.
+5. The entry mode of a door or an event decides whether members, registered guests, only registered people or only VIPs may enter.
+   A VIP is a member (with the family) or an event guest marked as VIP by staff. The normal mode is Members only.
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ CHILD_AGE = 25
 CARD_MAX = 20  # longest card number a Hikvision reader keeps
 
 
-MODES = {"members": "Members only", "guests_members": "Registered guests and members", "guests": "Registered guests only", "reg_members": "Registered members only"}
+MODES = {"members": "Members only", "guests_members": "Registered guests and members", "guests": "Registered guests only", "reg_members": "Registered members only", "vip": "VIP only"}
 
 
 @dataclass
@@ -99,7 +100,7 @@ def everyone(s: Session, today: date, member_id: int | None = None, only: list[i
     manual = {o.member_id: o for o in s.scalars(select(m.AccessOverride))}
     fam_manual = {o.family_id: o for o in s.scalars(select(m.FamilyOverride))}
     cards = dict(s.execute(select(m.MemberCard.member_id, m.MemberCard.code)).all())
-    q = select(m.Member.id, m.Member.member_number, m.Member.name, m.Member.status, m.Member.mobile, m.Member.extra).order_by(m.Member.name)
+    q = select(m.Member.id, m.Member.member_number, m.Member.name, m.Member.status, m.Member.mobile, m.Member.extra, m.Member.vip).order_by(m.Member.name)
     fq = select(m.FamilyMember).where(m.FamilyMember.active)
     if member_id is not None:
         q, fq = q.where(m.Member.id == member_id), fq.where(m.FamilyMember.member_id == member_id)
@@ -111,7 +112,7 @@ def everyone(s: Session, today: date, member_id: int | None = None, only: list[i
     out = []
     for r in s.execute(q):
         v = member_verdict(r.status, manual.get(r.id), paid.get(r.id), grace, today)
-        base = {"member_id": r.id, "member_number": r.member_number, "status": r.status, "mobile": r.mobile, "paid_up_to": paid.get(r.id)}
+        base = {"member_id": r.id, "member_number": r.member_number, "status": r.status, "mobile": r.mobile, "paid_up_to": paid.get(r.id), "vip": r.vip}
         plates = plates_of(r.extra)
         out.append({**base, "id": f"M{r.id}", "family_id": None, "name": r.name, "relation": "member", "code": cards.get(r.id),
                     "plates": plates, "verdict": v, "manual": manual.get(r.id)})
@@ -127,17 +128,17 @@ def registered(s: Session, day: date, event_id: int | None = None) -> list[tuple
     return s.execute(q.where(m.Event.id == event_id) if event_id else q).all()
 
 
-def gate_list(s: Session, today: date, mode: str = "guests_members", event_id: int | None = None, rows: list[dict] | None = None) -> tuple[list[dict], dict[str, dict]]:
+def gate_list(s: Session, today: date, mode: str = "members", event_id: int | None = None, rows: list[dict] | None = None) -> tuple[list[dict], dict[str, dict]]:
     """What a door holds in its entry mode: people with a card who may enter, and number plates."""
     people, plates = [], {}
-    passes = {p.id: (p, e) for d in (today, today + timedelta(days=1)) for p, e in registered(s, d, event_id)}
+    passes = {p.id: (p, e) for d in (today, today + timedelta(days=1)) for p, e in registered(s, d, event_id) if mode != "vip" or p.vip}
     members = {p.member_id for p, e in passes.values() if p.member_id}
     for p in (everyone(s, today) if rows is None else rows) if mode != "guests" or members else []:
         v = p["verdict"]
-        if not v.allowed or mode in ("guests", "reg_members") and p["member_id"] not in members:
+        if not v.allowed or mode in ("guests", "reg_members") and p["member_id"] not in members or mode == "vip" and not p["vip"] and p["member_id"] not in members:
             continue
         end = str(v.until)
-        if mode in ("guests", "reg_members"):  # only until the event is over
+        if mode in ("guests", "reg_members") or mode == "vip" and not p["vip"]:  # only until the event is over
             end = min(end, max(str(e.end_day) for q, e in passes.values() if q.member_id == p["member_id"]))
         if p["code"] and len(p["code"]) <= CARD_MAX:
             people.append({"id": p["id"], "name": p["name"][:32], "card": p["code"], "begin": "2020-01-01", "end": end, "times": 0})

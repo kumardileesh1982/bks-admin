@@ -34,7 +34,7 @@ export async function accessView(tab = 'people', totals = false) {
 
 function peopleTab(vehicles, r) {
   $('tab').innerHTML = `<section class="card"><div class="tabs"><input id="pq" type="search" placeholder="${vehicles ? 'Number plate, name or member number' : 'Name or member number'}" aria-label="Search" style="flex:1;min-width:220px">
-      <select id="ps" aria-label="Show" style="width:auto"><option value="all">Everyone</option><option value="allowed">Allowed</option><option value="blocked">Blocked</option><option value="manual">Set by staff</option></select><button class="btn p" id="pgo">Search</button></div>${vehicles ? '' : '<p class="mu">Type at least two letters or numbers and press Search. With Set by staff no word is needed.</p>'}
+      <select id="ps" aria-label="Show" style="width:auto"><option value="all">Everyone</option><option value="allowed">Allowed</option><option value="blocked">Blocked</option><option value="manual">Set by staff</option><option value="vip">VIP</option></select><button class="btn p" id="pgo">Search</button></div>${vehicles ? '' : '<p class="mu">Press Search to see the list. Type a name or number to find one person.</p>'}
       <div id="pl" class="scroll" style="margin-top:12px"></div></section>
     ${vehicles ? '' : `<section class="card"><h2>Rule</h2><div class="mu">A member may enter while the membership is paid, plus the grace days. On hold or left is always blocked. Spouse and children follow the member, and a child's card stops after the age limit in Settings.</div>
       <label class="f" style="max-width:220px">Grace days after the paid-up-to date<input id="gd" type="number" min="0" max="365" value="${r.grace_days}" ${can('access.manage') ? '' : 'disabled'}></label>
@@ -45,13 +45,12 @@ function peopleTab(vehicles, r) {
     const x = await api(`/access/people?vehicles=${vehicles}&state=${$('ps').value}&q=${encodeURIComponent(jf('pq'))}`);
     if (mine !== turn || !$('pl')) return;
     $('pl').innerHTML = x.rows.length ? `<table><thead><tr><th>Name</th>${vehicles ? '<th>Vehicles</th>' : '<th>Card</th>'}<th>Paid up to</th><th>Access</th></tr></thead><tbody>${x.rows.map(p => `<tr>
-      <td><a href="#/member/${encodeURIComponent(p.member_number)}"><b>${esc(p.name)}</b></a><div class="mu">${p.relation === 'member' ? 'Member' : esc(p.relation) + ' of'} ${esc(p.member_number)}</div></td>
+      <td><a href="#/member/${encodeURIComponent(p.member_number)}"><b>${esc(p.name)}</b></a> ${p.vip ? '<span class="tag wa">VIP</span>' : ''}<div class="mu">${p.relation === 'member' ? 'Member' : esc(p.relation) + ' of'} ${esc(p.member_number)}</div></td>
       <td>${vehicles ? p.plates.map(esc).join('<br>') : {ok: 'Ready', none: 'No card', old: 'Old card'}[p.card]}</td><td>${date(p.paid_up_to)}</td><td>${verdict(p)}</td></tr>`).join('')}</tbody></table>
       ${x.total > x.rows.length ? `<p class="mu">Showing ${x.rows.length} of ${x.total}. Search to see others.</p>` : ''}` : `<p class="mu">${vehicles && !jf('pq') ? 'No vehicles yet. Add the numbers in the member details, Vehicles.' : 'Nobody found.'}</p>`;
   };
   const run = async () => {
     $('xe').innerHTML = '';
-    if (jf('pq').length < 2 && $('ps').value !== 'manual') { showError($('xe'), new Error('Type at least two letters or numbers, then press Search')); return; }
     $('pgo').disabled = true;
     try { await load(); } catch (e) { showError($('xe'), e); }
     if ($('pgo')) $('pgo').disabled = false;
@@ -66,9 +65,9 @@ async function modeTab(r) {
   const x = await api('/access/modes'), manage = can('access.manage');
   const places = [{id: '', name: 'Main entrance (the gate check page)', ...x.screen}, ...r.devices.map(d => ({id: d.id, name: d.name, mode: d.mode, event_id: d.event_id}))];
   const pick = (list, now) => list.map(([v, n]) => `<option value="${v}" ${String(v) === String(now ?? '') ? 'selected' : ''}>${esc(n)}</option>`).join('');
-  $('tab').innerHTML = `<section class="card"><h2>Who may enter</h2><div class="mu">The normal choice is Registered guests and members. Change it only for a special day, and change it back afterwards. On hold and unpaid members never enter, in any mode. The guard can also choose an event on the gate check page, and then the rule of that event is used.</div>
+  $('tab').innerHTML = `<section class="card"><h2>Who may enter</h2><div class="mu">The normal mode is Members only. For an event with guests, change the mode for that day and change it back afterwards. On hold and unpaid members never enter, in any mode. The guard can also choose an event on the gate check page, and then the rule of that event is used.</div>
     ${places.map(p => `<div class="row" data-pl="${p.id}" style="flex-wrap:wrap"><b style="flex:1;min-width:200px">${esc(p.name)}</b><select class="md" aria-label="Entry mode of ${esc(p.name)}" style="width:auto" ${manage ? '' : 'disabled'}>${pick(x.modes.map(m => [m.code, m.name]), p.mode)}</select><select class="ev_" aria-label="Event for ${esc(p.name)}" style="width:auto;max-width:260px" ${manage ? '' : 'disabled'}>${pick([['', 'Registered for any event today'], ...x.coming.map(e => [e.id, `Only: ${e.name}, ${date(e.day)}`])], p.event_id)}</select>${manage ? '<button class="btn s sv">Save</button>' : ''}<div class="an" style="flex-basis:100%"></div></div>`).join('')}</section>
-    <section class="card"><h2>The four modes</h2><div class="row"><b>Members only</b><span class="mu">Members and their family, with their own card. No passes.</span></div><div class="row"><b>Registered guests and members</b><span class="mu">Members with their card, guests with an event pass.</span></div><div class="row"><b>Registered guests only</b><span class="mu">Only people registered for the event.</span></div><div class="row"><b>Registered members only</b><span class="mu">Only members who registered for the event.</span></div></section>`;
+    <section class="card"><h2>The five modes</h2><div class="row"><b>Members only</b><span class="mu">Members and their family, with their own card. No passes.</span></div><div class="row"><b>Registered guests and members</b><span class="mu">Members with their card, guests with an event pass.</span></div><div class="row"><b>Registered guests only</b><span class="mu">Only people registered for the event.</span></div><div class="row"><b>Registered members only</b><span class="mu">Only members who registered for the event.</span></div><div class="row"><b>VIP only</b><span class="mu">Members marked as VIP with their family, and event guests with a VIP pass. Mark a member on the member page, under Entry to the premises. Mark a guest in the event, under passes.</span></div></section>`;
   document.querySelectorAll('[data-pl]').forEach(box => {
     const sync = () => { box.querySelector('.ev_').hidden = box.querySelector('.md').value === 'members'; };
     box.querySelector('.md').onchange = sync; sync();
@@ -162,12 +161,13 @@ export async function memberAccess(number, box) {
   const url = `/members/${encodeURIComponent(number)}`;
   const people = await api(url + '/access');
   const manage = can('access.manage'), edit = can('members.edit');
-  box.insertAdjacentHTML('afterbegin', `<section class="card" id="acc" style="margin-top:12px"><h2>Entry to the premises</h2><div id="ae"></div>${people.map((p, i) => `<div class="row" style="flex-wrap:wrap"><span style="flex:1;min-width:160px"><b>${esc(p.name)}</b>
+  box.insertAdjacentHTML('afterbegin', `<section class="card" id="acc" style="margin-top:12px"><h2>Entry to the premises ${people[0]?.vip ? '<span class="tag wa">VIP</span>' : ''}</h2>${manage ? `<button class="btn s" id="vip">${people[0]?.vip ? 'Remove VIP' : 'Mark as VIP'}</button>` : ''}<div id="ae"></div>${people.map((p, i) => `<div class="row" style="flex-wrap:wrap"><span style="flex:1;min-width:160px"><b>${esc(p.name)}</b>
       <div class="mu">${esc(p.relation)}${p.plates.length ? ' · vehicles ' + p.plates.map(esc).join(', ') : ''}</div></span><span>${verdict(p)}</span>
       ${manage ? `<button class="btn s" data-set="${i}">Allow or block</button>${p.manual ? `<button class="btn s" data-end="${i}">End manual</button>` : ''}` : ''}${edit && p.card !== 'none' ? `<button class="btn s" data-card="${i}">Card lost</button>` : ''}
       <div class="mo" style="flex-basis:100%"></div></div>`).join('')}</section>`);
   const card = box.querySelector('#acc');
   const run = async (path, body) => { try { await post(path, body); route(); } catch (e) { showError(card.querySelector('#ae'), e); } };
+  if (manage) card.querySelector('#vip').onclick = async () => { try { await api('/access/vip', {method: 'PUT', body: {member_number: number, vip: !people[0].vip}}); route(); } catch (e) { showError(card.querySelector('#ae'), e); } };
   const who = i => ({member_number: number, family_id: people[i].family_id});
   card.querySelectorAll('[data-end]').forEach(b => { b.onclick = () => run('/access/override/clear', who(b.dataset.end)); });
   card.querySelectorAll('[data-card]').forEach(b => { b.onclick = () => { b.textContent = 'Press again: old card stops'; b.onclick = () => run('/access/cards/replace', who(b.dataset.card)); }; });

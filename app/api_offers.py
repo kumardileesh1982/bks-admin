@@ -45,7 +45,7 @@ def save_picture(s: Session, kind: str, owner_id: int, body: Upload):
 
 
 @router.get("/public/pictures/{kind}/{owner_id}")
-def picture(kind: Literal["offer", "event", "notice", "party"], owner_id: int, s: Session = Depends(get_db)):
+def picture(kind: Literal["offer", "event", "notice", "party", "screen"], owner_id: int, s: Session = Depends(get_db)):
     row = s.get(m.Picture, (kind, owner_id))
     if row is None:
         raise HTTPException(404, "No picture")

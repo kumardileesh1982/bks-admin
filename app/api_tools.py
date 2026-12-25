@@ -5,16 +5,18 @@ from io import BytesIO
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from openpyxl import Workbook, load_workbook
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import Session, selectinload
 
 from . import models as m
 from .api_details import COLUMNS, EXTRA
+from .api_ledgers import seed_ledgers
+from .api_lists import seed_lists
 from .api_members import get_member, today
 from .auth import require
 from .deps import get_db
 from .importer import _txt, parse_date
-from .services import add_subscription, audit, paid_up_to, set_member_status
+from .services import accrue_all, add_subscription, audit, paid_up_to, set_member_status
 
 router = APIRouter()
 FIELDS = [c for c in COLUMNS if c != "cpr"] + EXTRA
@@ -151,6 +153,78 @@ def clear(body: Confirm, user: m.User = Depends(require("users.manage")), s: Ses
     audit(s, user.username, "system", 0, "clear_test_data", after={"members": n})
     s.commit()
     return {"removed": n}
+
+
+# What can be cleared before the real start. Children come before the tables they point to.
+FRESH = {
+    "money": ("Payments, receipts, invoices, recurring charges, vouchers, waive offs and desk collections",
+              (m.BillAllocation, m.Bill, m.Contract, m.Allocation, m.Payment, m.Settlement, m.Voucher, m.WaiverApproval, m.Waiver)),
+    "setup": ("Settings, ledgers and bank accounts, desks, lists and message texts, back to the starting choices",
+              (m.TallyLedger, m.Ledger, m.Desk, m.ListItem, m.MessageText)),
+    "activity": ("Events and passes, offers, payers and sponsors, notices, hall screens, messages and reported problems",
+                 (m.OfferUse, m.PrivilegeCode, m.Offer, m.EventPass, m.Event, m.Party, m.Notice, m.Display, m.Picture, m.Message, m.Problem)),
+    "access": ("Gates, entry log and manual allow or block", (m.GateCommand, m.AccessLog, m.AccessDevice, m.AccessOverride, m.FamilyOverride)),
+    "library": ("Library loans, guests and deposits. The books stay", (m.Loan, m.LibraryReceipt, m.LibraryGuest)),
+    "old": ("Payment history brought from the old software", (m.OldPayment,)),
+}
+KEEP_KEYS = ("gateway_key", "gateway_seen", "padasala_key", "site_url")  # links to other systems, not choices
+
+
+@router.get("/admin/start-fresh")
+def fresh_info(user: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
+    count = lambda *tables: sum(s.scalar(select(func.count()).select_from(t)) for t in tables)
+    return {"live": _live(s), "members": count(m.Member), "family": count(m.FamilyMember),
+            "parts": [{"code": k, "name": name, "records": count(*tables), "on": k not in ("library", "old")} for k, (name, tables) in FRESH.items()]}
+
+
+class Fresh(BaseModel):
+    parts: list[str] = Field(min_length=1, max_length=10)
+    confirm: str
+
+
+@router.post("/admin/start-fresh")
+def start_fresh(body: Fresh, user: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
+    """Clear the chosen parts and keep every member with the same paid-up-to dates. Not possible after Go live."""
+    parts = set(body.parts)
+    if _live(s):
+        raise HTTPException(403, "The system is live. Payments and settings can no longer be cleared.")
+    if not parts <= set(FRESH):
+        raise HTTPException(422, "Unknown choice")
+    if body.confirm.strip() != "START FRESH":
+        raise HTTPException(422, "Type START FRESH to confirm")
+    if parts & {"setup", "activity"} and "money" not in parts:
+        raise HTTPException(422, "Payments must be cleared too, because they use the desks, ledgers, events and payers")
+    if "money" in parts:
+        # The months are made again from the day after the paid-up-to date, so what each member owes stays the same.
+        for sub in s.scalars(select(m.MemberSubscription).options(selectinload(m.MemberSubscription.periods).options(selectinload(m.Period.lines), selectinload(m.Period.allocations)))
+                             .with_for_update(of=m.MemberSubscription)).all():
+            sub.next_start = paid_up_to(sub) + timedelta(days=1)
+        s.flush()
+        s.execute(update(m.Payment).values(reverses_id=None))
+    removed = {}
+    for k in FRESH:
+        if k in parts:
+            removed[k] = sum(s.execute(delete(t).execution_options(synchronize_session=False)).rowcount for t in FRESH[k][1])
+    if "money" in parts:
+        for t in (m.PeriodLine, m.Period):
+            s.execute(delete(t).execution_options(synchronize_session=False))
+    if "activity" in parts and "access" not in parts:  # the events are gone, so no gate can wait for one
+        s.execute(update(m.AccessDevice).values(event_id=None, mode="members").execution_options(synchronize_session=False))
+        s.execute(delete(m.Setting).where(m.Setting.key == "gate_mode").execution_options(synchronize_session=False))
+    if "library" in parts:
+        s.execute(update(m.Book).values(issued=False).execution_options(synchronize_session=False))
+    if "setup" in parts:
+        s.execute(delete(m.Setting).where(m.Setting.key.not_in(KEEP_KEYS)).execution_options(synchronize_session=False))
+    s.expire_all()
+    if "setup" in parts:
+        seed_lists(s)
+        s.flush()
+        seed_ledgers(s)
+    if "money" in parts:
+        accrue_all(s, today())
+    audit(s, user.username, "system", 0, "start_fresh", after=removed)
+    s.commit()
+    return {"removed": removed, "members": s.scalar(select(func.count()).select_from(m.Member))}
 
 
 @router.post("/admin/go-live")

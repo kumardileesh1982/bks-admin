@@ -1,4 +1,11 @@
 /* An invoice or a payment voucher. */
+/* Several bills, or the people who received the cash with a place to sign. Empty rows are for writing by hand. */
+function voucherLines(r) {
+  if (!r.lines.length && !r.distribute) return '';
+  const empty = r.distribute && Number(r.left) > 0 ? Math.max(3, 10 - r.lines.length) : 0, ledger = r.distribute;
+  const row = c => `<tr>${c.map((x, i) => `<td${i === c.length - (ledger ? 2 : 1) ? ' class="num"' : ''}>${x}</td>`).join('')}</tr>`;
+  return `<table class="grid"><thead><tr><th>No</th>${ledger ? '<th>Given to</th>' : ''}<th>For</th><th>Bill</th><th class="num">Amount</th>${ledger ? '<th>Signature</th>' : ''}</tr></thead><tbody>${r.lines.map((x, n) => row([n + 1, ...(ledger ? [esc(x.to)] : []), esc(x.about), esc(x.bill), x.amount, ...(ledger ? [''] : [])])).join('')}${Array.from({length: empty}, (_, n) => row([r.lines.length + n + 1, '', '', '', '', ''])).join('')}</tbody></table>`;
+}
 (async () => {
   const base = `/public/documents/${encodeURIComponent(q.get('k'))}/${encodeURIComponent(q.get('no'))}`, t = encodeURIComponent(q.get('t'));
   const box = document.getElementById('r'), res = await fetch(`${base}?t=${t}`);
@@ -6,7 +13,7 @@
   const r = await res.json(), off = r.cancelled ? '<div class="rev">CANCELLED</div>' : '';
   if (r.kind === 'voucher') {
     box.innerHTML = `${letterhead('PAYMENT VOUCHER', false)}${off}<div class="line"><span>Voucher No: <b>${esc(r.number)}</b></span><span>Date: ${day(r.date)}</span></div>
-      <table class="plain"><tbody><tr><th>Paid to</th><td><b>${esc(r.name)}</b></td></tr><tr><th>On account of</th><td>${esc(r.about)}</td></tr><tr><th>Amount</th><td><b>BD ${r.total}</b></td></tr><tr><th>Paid by</th><td>${esc(r.method_text)}${r.reference ? `, ${esc(r.reference)}` : ''}</td></tr></tbody></table><p>${inWords(r.total)}</p>
+      <table class="plain"><tbody><tr><th>Paid to</th><td><b>${esc(r.name)}</b></td></tr><tr><th>On account of</th><td>${esc(r.about)}</td></tr><tr><th>Amount</th><td><b>BD ${r.total}</b></td></tr><tr><th>Paid by</th><td>${esc(r.method_text)}${r.reference ? `, ${esc(r.reference)}` : ''}</td></tr></tbody></table><p>${inWords(r.total)}</p>${voucherLines(r)}
       <div class="sign"><span>Prepared by (${esc(r.by)})</span><span>Approved by</span><span>Received by</span></div>`;
   } else {
     const vat = Number(r.vat) !== 0;

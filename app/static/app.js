@@ -123,9 +123,6 @@ async function memberView(number) {
     ? `<div class="msg ${cls}">${m.status === 'on_hold' ? 'This member is on hold' : 'This member has left'}. The member cannot log in or use any service.</div>` : '';
   const subs = m.subscriptions.map(s => `<div class="row"><span><b>${esc(s.name)}</b><div class="mu">Paid up to ${date(s.paid_up_to)}${s.ended_on ? `. Stopped ${date(s.ended_on)}` : ''}</div>${can('members.edit') && s.code !== 'membership' && !s.ended_on ? `<button class="lnk" data-stop="${esc(s.code)}">Stop</button>` : ''} ${can('users.manage') ? `<button class="lnk" data-fix="${esc(s.code)}">Correct</button><div class="fx"></div>` : ''}</span>
     ${Number(s.due_now) > 0 ? `<span class="tag wa">${bd(s.due_now)} due</span>` : '<span class="tag ok">Up to date</span>'}</div>`).join('');
-  const periods = m.subscriptions.flatMap(s => s.unpaid_periods.map(p => ({...p, name: s.name})))
-    .sort((a, b) => a.start.localeCompare(b.start)).map(p => `<div class="row"><span><b>${esc(p.name)}: ${date(p.start)} to ${date(p.end)}</b>
-    <div class="mu">${p.due ? 'Due since ' + date(p.start) : 'Not yet due, due on ' + date(p.start)}</div></span><b>${bd(p.balance)}</b></div>`).join('');
   shell(`<div class="card" style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:center">
       <div><h1>${esc(m.title ? m.title + ' ' : '')}${esc(m.name)}</h1>
       <div class="mu">Member ${esc(m.member_number)}${m.old_member_number ? ' · Old number ' + esc(m.old_member_number) : ''} · Joined ${date(m.date_joined)}</div>
@@ -136,7 +133,7 @@ async function memberView(number) {
     ${blocked}
     <div class="grid"><section class="card"><h2>Outstanding dues</h2><div class="big">${bd(m.total_due)}</div>
       <div class="mu" style="margin-bottom:8px">Worked out to ${date(m.as_of)} from the periods, payments and waive offs. All amounts include 10% VAT.</div>
-      ${periods || '<div class="mu">Nothing is due.</div>'}</section>
+      ${!Number(m.total_due) ? '<div class="mu">Nothing is due.</div>' : can('payments.receive') ? `<a href="#/pay/${encodeURIComponent(m.member_number)}">See each month and receive the payment</a>` : ''}</section>
     <div style="display:flex;flex-direction:column;gap:20px"><section class="card"><h2>Subscriptions</h2>${subs || '<div class="mu">None</div>'}</section>
     <section class="card"><h2>Details</h2>
       <div class="row"><span class="mu">Mobile</span><span>${esc(m.mobile || '-')}</span></div>
@@ -145,6 +142,9 @@ async function memberView(number) {
       <div class="row"><span class="mu">CPR</span><span>${esc(m.cpr_masked || '-')}</span></div></section></div></div>`);
   correctForm(number, m);
 }
+
+/* Amounts in BD always show three digits after the point. */
+document.addEventListener('focusout', e => { const i = e.target; if (i.matches?.('input[type=number][step="0.001"]') && i.value !== '') i.value = Number(i.value).toFixed(3); });
 
 /* ---------- receive payment ---------- */
 async function payView(number) {
@@ -159,7 +159,8 @@ async function payView(number) {
     <div class="grid"><section class="card"><h2>What is being paid</h2>
       ${m.subscriptions.map(s => `<label class="opt"><input type="checkbox" class="sub" value="${esc(s.code)}" ${s.ended_on && !Number(s.due_now) ? 'disabled' : 'checked'}>
         <span style="flex:1"><b>${esc(s.name)}</b><div class="mu">Paid up to ${date(s.paid_up_to)}</div></span></label>`).join('')}
-      <label class="f" for="mo">Number of months</label><input type="number" id="mo" min="1" max="60" value="1" style="max-width:120px">
+      <h2 style="margin-top:20px">Months to pay</h2><div class="tabs" id="mp">${[[0, 'Outstanding'], [1, '1 month'], [6, '6 months'], [12, '1 year']].map(([n, t]) => `<button type="button" class="btn s" data-n="${n}" aria-pressed="false">${t}</button>`).join('')}</div>
+      <label class="f" for="mo" style="margin-top:12px">Or type the number of months</label><input type="number" id="mo" min="1" max="60" style="max-width:120px"><div class="mu" style="margin-top:6px">Months are counted from the oldest unpaid month.</div>
       <h2 style="margin-top:20px">Payment mode</h2><div id="pb" class="lib"></div></section>
     <section class="card" style="align-self:start"><h2>Check before saving</h2><div id="pv" class="mu">Calculating...</div><div id="e"></div>
       <button class="btn p" id="go" style="width:100%;margin-top:16px" disabled>Confirm and receive payment</button>
@@ -168,24 +169,33 @@ async function payView(number) {
   screenBar();
   const box = payBox(document.getElementById('pb'), L, () => due);
   const codes = () => [...document.querySelectorAll('.sub:checked')].map(c => c.value);
-  const months = () => Math.max(1, Math.min(60, parseInt(document.getElementById('mo').value || '1', 10)));
+  let count = Number(m.total_due) ? 0 : 1;  // 0: everything outstanding
+  const months = () => count;
+  const mark = () => document.querySelectorAll('#mp [data-n]').forEach(b => { const on = Number(b.dataset.n) === count; b.classList.toggle('p', on); b.setAttribute('aria-pressed', on); });
   const go = document.getElementById('go'), pv = document.getElementById('pv'), err = document.getElementById('e');
+  let turn = 0;
   async function preview() {
     err.innerHTML = ''; go.disabled = true;
+    const mine = ++turn;
     if (!codes().length) { pv.textContent = 'Choose at least one subscription.'; return; }
     try {
       const r = await api(`/members/${encodeURIComponent(number)}/payment-preview?months=${months()}&codes=${codes().join(',')}`);
-      pv.innerHTML = r.periods.map(p => `<div class="row"><span>${esc(m.subscriptions.find(x => x.code === p.subscription)?.name || SUBNAME[p.subscription] || p.subscription)}: ${date(p.start)} to ${date(p.end)}</span><span>${bd(p.amount_due)}</span></div>`).join('')
+      if (mine !== turn) return;
+      if (!r.periods.length) { due = 0; box.show(); pv.textContent = 'Nothing is outstanding. Choose the number of months to pay in advance.'; return; }
+      const n = {}; r.periods.forEach(p => { n[p.subscription] = (n[p.subscription] || 0) + 1; });
+      pv.innerHTML = `<p class="mu">${Object.entries(n).map(([k, v]) => `${esc(m.subscriptions.find(x => x.code === k)?.name || SUBNAME[k] || k)}: ${v} month${v > 1 ? 's' : ''}`).join(', ')}</p>` + r.periods.map(p => `<div class="row"><span>${esc(m.subscriptions.find(x => x.code === p.subscription)?.name || SUBNAME[p.subscription] || p.subscription)}: ${date(p.start)} to ${date(p.end)}</span><span>${bd(p.amount_due)}</span></div>`).join('')
         + r.lines.map(l => `<div class="row mu"><span>${esc(l.name)}</span><span>${Number(l.amount).toFixed(3)}</span></div>`).join('')
         + `<div class="row mu"><span>VAT 10%</span><span>${Number(r.vat).toFixed(3)}</span></div>`
         + `<div class="row" style="font-size:18px;font-weight:700;color:var(--ink)"><span>Total</span><span>${bd(r.amount_due)}</span></div>`;
       go.disabled = false;
       due = r.amount_due; box.show();
       showBill({name: m.name, number: m.member_number, lines: r.lines.map(l => [l.name, l.amount]), vat: r.vat, total: r.amount_due});
-    } catch (e) { pv.textContent = ''; showError(err, e); }
+    } catch (e) { if (mine === turn) { pv.textContent = ''; showError(err, e); } }
   }
   document.querySelectorAll('.sub').forEach(c => c.onchange = preview);
-  document.getElementById('mo').oninput = preview;
+  document.querySelectorAll('#mp [data-n]').forEach(b => { b.onclick = () => { count = Number(b.dataset.n); document.getElementById('mo').value = ''; mark(); preview(); }; });
+  document.getElementById('mo').oninput = e => { const n = parseInt(e.target.value, 10); if (!(n >= 1 && n <= 60)) return; count = n; mark(); preview(); };
+  mark();
   preview();
   async function submit(force) {
     go.disabled = true;
@@ -305,9 +315,7 @@ async function detailsView(number) {
     const msg = document.getElementById('e');
     try {
       const r = await api(`/members/${encodeURIComponent(number)}/details`, {method: 'PUT', body});
-      if (r.member_number !== number) { go('#/details/' + encodeURIComponent(r.member_number)); return; }
-      Object.assign(d, body);
-      msg.innerHTML = '<div class="msg ok">Saved.</div>';
+      go('#/member/' + encodeURIComponent(r.member_number));
     } catch (e) { showError(msg, e); }
   };
 }
@@ -449,7 +457,8 @@ async function dataTools() {
   box.innerHTML = `<section class="card" style="margin-top:12px"><h2>Update members by Excel</h2>
     <button class="btn" id="dl">Download members</button><label class="f">Edited file<input type="file" id="uf" accept=".xlsx"></label>
     <button class="btn p" id="pv">Preview changes</button> <button class="btn p" id="ap" hidden>Confirm update</button><div id="ur"></div></section>
-    ${live ? '' : `<section class="card" style="margin-top:12px"><h2>Testing only</h2><div class="mu">Take a database backup first.</div>
+    ${live ? '' : `<section class="card" style="margin-top:12px"><h2>Start fresh, keep the members</h2><div class="mu">Clears test entries before the real start. Take a database backup first. This cannot be undone.</div><div id="fr"></div></section>
+    <section class="card" style="margin-top:12px"><h2>Testing only: remove the members too</h2><div class="mu">Take a database backup first.</div>
     <label class="f">Type DELETE TEST DATA to remove all members, dues and payments<input id="ct"></label><button class="btn" id="cb">Clear test data</button>
     <label class="f">Type GO LIVE to switch off clearing forever<input id="gt"></label><button class="btn" id="gb">Go live</button><div id="tr"></div></section>`}`;
   card.parentElement.appendChild(box);
@@ -478,6 +487,16 @@ async function dataTools() {
   el('ap').onclick = () => send(true);
   el('uf').onchange = () => { el('ap').hidden = true; };
   if (live) return;
+  const fresh = await api('/admin/start-fresh');
+  el('fr').innerHTML = `${fresh.parts.map(p => `<label class="opt"><input type="checkbox" value="${p.code}" ${p.on ? 'checked' : ''}><span style="flex:1">${esc(p.name)}<div class="mu">${p.records} records</div></span></label>`).join('')}
+    <div class="msg ok">Always kept: ${fresh.members} members and ${fresh.family} family members with their photos, cards, subscriptions and paid-up-to dates, the monthly fees, the staff logins, the books and the activity log.</div>
+    <div class="mu">Receipt numbers start again from 1. Part payments and charges waived for a month that is still unpaid are cleared, so that month is due in full.</div>
+    <label class="f">Type START FRESH<input id="ft" autocomplete="off"></label><button class="btn p" id="fb" style="margin-top:12px">Clear the ticked parts</button><div id="fx_"></div>`;
+  el('fb').onclick = async () => {
+    el('fb').disabled = true;
+    try { const r = await api('/admin/start-fresh', {method: 'POST', body: {parts: [...el('fr').querySelectorAll('input:checked')].map(i => i.value), confirm: el('ft').value}}); el('fr').innerHTML = `<div class="msg ok">Done. ${Object.values(r.removed).reduce((a, b) => a + b, 0)} records cleared. ${r.members} members are kept.</div>`; }
+    catch (e) { showError(el('fx_'), e); el('fb').disabled = false; }
+  };
   const act = async (path, input, done) => {
     try { const r = await api(path, {method: 'POST', body: {confirm: el(input).value}}); el('tr').innerHTML = `<div class="msg ok">${done(r)}</div>`; }
     catch (e) { showError(el('tr'), e); }
@@ -500,7 +519,7 @@ async function settingsView() {
       ${t.code === 'membership' ? '<p class="mu">Main members only.</p>' : `<label><input type="checkbox" class="rm_" ${t.requires_membership ? 'checked' : ''}>Only for people with Membership</label><br><label><input type="checkbox" data-ff="${esc(t.code)}" ${t.for_family ? 'checked' : ''}>Spouse and children (associate members) can take it</label>`}
       ${t.charges.map(c => `<div class="ln" data-c="${c.id}"><div class="fil" style="margin:0"><div class="f"><label>Charge<input class="cn" value="${esc(c.name)}"></label></div><div class="f"><label>Ledger<input class="cl" list="lgs" value="${esc(c.ledger || '')}"></label></div></div><p style="margin:10px 0 0">${c.rates.map(r => `<span class="chip" style="cursor:default">BD ${r.rate} from ${date(r.from)}${c.rates.length > 1 ? ` <button class="lnk" data-rr="${r.id}">Remove</button>` : ''}</span>`).join(' ')}</p></div>`).join('')}<button class="p sv">Save ${esc(t.name)}</button></section>`).join('')}
     <section class="card lib"><h2>Change a rate, or add a subscription</h2><p class="mu">For a new rate, choose the subscription and charge and give the date it starts. A new name makes a new subscription.</p><div class="fil"><div class="f"><label>Subscription<input id="rs" list="subs"></label></div><datalist id="subs">${types.map(t => `<option value="${esc(t.name)}">`).join('')}</datalist>
-    <div class="f"><label>Charge name<input id="rc" list="chs"></label></div><datalist id="chs">${types.flatMap(t => t.charges).map(c => `<option value="${esc(c.name)}">`).join('')}</datalist><div class="f"><label>Monthly rate (BD)<input id="rr" type="number" step="0.001" min="0"></label></div><div class="f"><label>From date<input id="rf" type="date"></label></div><button class="p" id="rb">Save rate</button></div></section>`);
+    <div class="f"><label>Charge name<input id="rc" list="chs"></label></div><datalist id="chs">${types.flatMap(t => t.charges).map(c => `<option value="${esc(c.name)}">`).join('')}</datalist><div class="f"><label>Monthly rate (BD)<input id="rr" type="number" step="0.001" placeholder="0.000" min="0"></label></div><div class="f"><label>From date<input id="rf" type="date"></label></div><button class="p" id="rb">Save rate</button></div></section>`);
   document.querySelectorAll('[data-ff]').forEach(c => { c.onchange = () => act(() => api('/settings/subscriptions/family', {method: 'PUT', body: {code: c.dataset.ff, on: c.checked}}), async () => {}); });
   document.querySelectorAll('[data-t]').forEach(box => { box.querySelector('.sv').onclick = () => act(() => api('/settings/subscriptions/' + box.dataset.t, {method: 'PUT', body: {name: box.querySelector('.tn').value, requires_membership: box.querySelector('.rm_')?.checked ?? false, charges: [...box.querySelectorAll('[data-c]')].map(x => ({id: Number(x.dataset.c), name: x.querySelector('.cn').value, ledger: x.querySelector('.cl').value}))}}), async () => { await route(); document.getElementById('xe').innerHTML = '<div class="msg ok">Saved.</div>'; }); });
   document.querySelectorAll('[data-rr]').forEach(b => sure(b, 'Press again', () => act(() => api(`/settings/rates/${b.dataset.rr}/remove`, {method: 'POST'}), route)));

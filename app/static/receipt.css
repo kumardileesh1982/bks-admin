@@ -11,3 +11,4 @@ table{width:100%;border-collapse:collapse;margin:8px 0}th,td{padding:4px;text-al
 #tools button,#tools a{font:inherit;padding:8px 14px}
 /* No page margin, so the browser prints no website address on a plain receipt. */
 @page plain{size:A5 landscape;margin:0}.plainpage{page:plain;color:#111}.plainpage #r{padding-top:12px}.plainpage h2{font-size:20px;margin:0 0 18px}@media print{.plainpage{padding:12mm}}
+.grid td,.grid th{border:1px solid #888;padding:6px}.grid tr{height:30px;break-inside:avoid}.grid tbody{border:0}.grid td:first-child{width:28px}

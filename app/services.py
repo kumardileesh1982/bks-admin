@@ -112,6 +112,15 @@ def ensure_unpaid_periods(s: Session, sub: m.MemberSubscription, n: int):
         _new_period(s, sub)
 
 
+def chosen_periods(s: Session, sub: m.MemberSubscription, months: int, as_of: date) -> list[m.Period]:
+    """The oldest unpaid months. 0 months means every month that is outstanding on this day."""
+    if months == 0:
+        accrue(s, sub, as_of)
+        return [p for p in unpaid_periods(sub) if p.start_date <= as_of]
+    ensure_unpaid_periods(s, sub, months)
+    return unpaid_periods(sub)[:months]
+
+
 def paid_up_to(sub: m.MemberSubscription) -> date:
     unpaid = unpaid_periods(sub)
     return (unpaid[0].start_date if unpaid else sub.next_start) - timedelta(days=1)
@@ -184,9 +193,10 @@ def receive_payment(s: Session, member: m.Member, amount, method: str, paid_on: 
         raise DuplicatePayment("Same member, amount, method and day already saved")
     targets: list[m.Period] = []
     for sub in subs:
-        ensure_unpaid_periods(s, sub, months)
-        targets += unpaid_periods(sub)[:months]
+        targets += chosen_periods(s, sub, months, paid_on)
     targets.sort(key=lambda p: (p.start_date, p.id))
+    if not targets:
+        raise BillingError("Nothing is outstanding. Choose the number of months.")
     if amount > money(sum((balance(p) for p in targets), ZERO)):
         raise BillingError("The amount is more than the selected months")
     pay = m.Payment(member_id=member.id, amount=amount, method=method, paid_on=paid_on, receipt_no=receipt_no, created_by=who, split=split, account_id=account_id)
@@ -371,15 +381,14 @@ def next_receipt_no(s: Session, on: date) -> str:
     return next_number(s, m.Payment.receipt_no, "BKS", on)
 
 
-def preview_payment(s: Session, member: m.Member, months: int, codes: list[str] | None) -> dict:
-    """What paying `months` months of the chosen subscriptions would cover. The caller must roll back afterwards."""
+def preview_payment(s: Session, member: m.Member, months: int, codes: list[str] | None, as_of: date) -> dict:
+    """What paying `months` months (0: all that is outstanding) of the chosen subscriptions would cover. The caller must roll back afterwards."""
     subs = [x for x in member.subscriptions if codes is None or x.key in codes]
     if not subs:
         raise BillingError("No matching subscription")
     periods, lines, vat, due = [], {}, ZERO, ZERO
     for sub in subs:
-        ensure_unpaid_periods(s, sub, months)
-        for p in unpaid_periods(sub)[:months]:
+        for p in chosen_periods(s, sub, months, as_of):
             periods.append({"subscription": sub.key, "start": p.start_date, "end": p.end_date, "amount_due": str(balance(p))})
             for l in (x for x in p.lines if not x.waived):
                 lines[l.charge_name] = money(lines.get(l.charge_name, ZERO) + l.amount)

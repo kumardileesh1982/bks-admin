@@ -452,6 +452,27 @@ def receipts(q: str = "", kind: Literal["general", "subscription", "desk", "all"
 
 
 # ---- vouchers ------------------------------------------------------------
+class VoucherLine(BaseModel):
+    """One bill or one person on a voucher."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+    to: str | None = Field(None, max_length=200)  # who received it, when cash was taken to distribute
+    about: str = Field(min_length=2, max_length=300)
+    bill: str | None = Field(None, max_length=60)
+    amount: Decimal = Money3
+    ledger_id: int | None = None
+
+
+def _lines(s: Session, lines: list[VoucherLine], most: Decimal, distribute: bool) -> list[dict] | None:
+    for x in lines:
+        check(s, x.ledger_id, ("expense", "other", "income"))
+        if distribute and not x.to:
+            raise HTTPException(422, "Write who received each amount")
+    total = money(sum((x.amount for x in lines), ZERO))
+    if total > most or not distribute and lines and total != most:
+        raise HTTPException(422, f"The lines add up to BD {total:.3f}, but the voucher is BD {most:.3f}")
+    return [{**x.model_dump(), "amount": f"{x.amount:.3f}"} for x in lines] or None
+
+
 class VoucherIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     pay_to: str = Field(min_length=2, max_length=200)
@@ -462,6 +483,8 @@ class VoucherIn(BaseModel):
     parts: list[Part] | None = Field(None, max_length=6)
     ledger_id: int | None = None
     reference: str | None = Field(None, max_length=100)
+    lines: list[VoucherLine] = Field([], max_length=100)
+    distribute: bool = False  # cash given to one person, who pays it to others
     force: bool = False
 
 
@@ -469,13 +492,14 @@ class VoucherIn(BaseModel):
 def add_voucher(body: VoucherIn, user: m.User = Depends(require("vouchers.create")), s: Session = Depends(get_db)):
     how = read(s, body.parts, body.method, body.amount)
     check(s, body.ledger_id, ("expense", "other", "income"))
+    lines = _lines(s, body.lines, money(body.amount), body.distribute)
     if body.party_id:
         _get(s, m.Party, body.party_id, "payer")
     day = today()
     if not body.force and s.scalar(select(m.Voucher.id).where(m.Voucher.paid_on == day, m.Voucher.amount == body.amount, m.Voucher.pay_to == body.pay_to,
                                                               m.Voucher.cancelled.is_(False)).limit(1)):
         raise HTTPException(409, "The same voucher is already saved today")
-    v = m.Voucher(number=next_number(s, m.Voucher.number, "PV", day), paid_on=day, created_by=user.username, **body.model_dump(exclude={"force", "method", "parts"}), **how)
+    v = m.Voucher(number=next_number(s, m.Voucher.number, "PV", day), paid_on=day, created_by=user.username, **body.model_dump(exclude={"force", "method", "parts", "lines"}), lines=lines, **how)
     s.add(v)
     s.flush()
     audit(s, user.username, "voucher", v.id, "add", after={"number": v.number, "pay_to": v.pay_to, "amount": str(v.amount)})
@@ -493,7 +517,22 @@ def vouchers(q: str = "", day_from: date | None = None, day_to: date | None = No
     rows = s.scalars(stmt.order_by(m.Voucher.id.desc()).limit(300)).all()
     return {"total": f"{sum((v.amount for v in rows if not v.cancelled), ZERO):.3f}",
             "rows": [{"id": v.id, "number": v.number, "day": v.paid_on, "pay_to": v.pay_to, "about": v.about, "amount": f"{v.amount:.3f}", "method": v.method, "method_text": words(v),
-                      "reference": v.reference, "by": v.created_by, "cancelled": v.cancelled, "cancel_reason": v.cancel_reason, "link": link("voucher", v.number)} for v in rows]}
+                      "reference": v.reference, "by": v.created_by, "cancelled": v.cancelled, "cancel_reason": v.cancel_reason, "link": link("voucher", v.number),
+                      "distribute": v.distribute, "lines": v.lines or [], "ledger_id": v.ledger_id} for v in rows]}
+
+
+@router.put("/vouchers/{voucher_id}/lines")
+def distribution(voucher_id: int, body: list[VoucherLine], user: m.User = Depends(require("vouchers.create")), s: Session = Depends(get_db)):
+    """The list of who received the cash, written when it is known. The amount of the voucher never changes."""
+    v = _get(s, m.Voucher, voucher_id, "voucher", lock=True)
+    if not v.distribute or v.cancelled:
+        raise HTTPException(409, "Only a voucher for cash to distribute has this list")
+    if len(body) > 100:
+        raise HTTPException(422, "At most 100 lines")
+    before, v.lines = v.lines, _lines(s, body, v.amount, True)
+    audit(s, user.username, "voucher", v.id, "distribution", before={"lines": before}, after={"lines": v.lines})
+    s.commit()
+    return {"ok": True}
 
 
 @router.post("/vouchers/{voucher_id}/cancel")
@@ -510,7 +549,7 @@ def cancel_voucher(voucher_id: int, body: Reason, user: m.User = Depends(require
 def dues_invoice(member_number: str, months: int = 1, codes: str = "", user: m.User = Depends(require("payments.receive")), s: Session = Depends(get_db)):
     """An invoice for coming or unpaid subscription months. Nothing is saved: the months stay due until they are paid."""
     get_member(s, member_number)
-    if not 1 <= months <= 60:
+    if not 0 <= months <= 60:
         raise HTTPException(422, "Months must be between 1 and 60")
     return {"url": link("dues", f"{member_number}~{months}~{codes}~{today()}")}
 
@@ -535,15 +574,18 @@ def document(kind: Literal["invoice", "voucher", "dues"], no: str, t: str, s: Se
         if v is None:
             raise HTTPException(404, "Not found")
         return {"kind": kind, "number": v.number, "date": v.paid_on, "name": v.pay_to, "about": v.about, "total": f"{v.amount:.3f}", "method": v.method, "method_text": words(v), "reference": v.reference,
-                "by": v.created_by, "cancelled": v.cancelled}
+                "by": v.created_by, "cancelled": v.cancelled, "distribute": v.distribute, "lines": v.lines or [],
+                "left": f"{v.amount - sum((Decimal(x['amount']) for x in v.lines or []), ZERO):.3f}"}
     number, months, codes, day = no.split("~")
     member = get_member(s, number)
     try:
-        r = preview_payment(s, member, int(months), [c for c in codes.split(",") if c] or None)
+        r = preview_payment(s, member, int(months), [c for c in codes.split(",") if c] or None, date.fromisoformat(day))
     except BillingError as e:
         raise HTTPException(409, str(e))
     finally:
         s.rollback()
+    if not r["periods"]:
+        raise HTTPException(409, "Nothing is due")
     member = get_member(s, number)
     first, last = min(p["start"] for p in r["periods"]), max(p["end"] for p in r["periods"])
     return {"kind": "invoice", "number": f"Dues {number} {day}", "date": day, "due_date": first, "name": member.name, "address": member.address_bahrain, "vat_number": None, "cr_number": None,
