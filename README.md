@@ -67,7 +67,7 @@ Import > **Download the Excel format** gives one file with a sheet for each uplo
 - **WhatsApp**: automatic messages go only through Meta's Cloud API (`app/whatsapp.py`). In Render add `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_ID`. The template names are set in Messages.
 - **Export**: Import and export > all data in one Excel file, and all photos in a zip (`app/api_export.py`).
 
-An import runs beside the website (`app/jobs.py`): the page asks every second if it is ready. After a restart of the server the page says that nothing was saved.
+With the BKS upload format, Import reads every filled sheet together and saves all of them or none. An import runs beside the website (`app/jobs.py`): the page asks every second if it is ready. After a restart of the server the page says that nothing was saved.
 
 ## Before the real start
 Import > **Start fresh, keep the members** clears test payments, settings, events and gates in the parts that are ticked. Members, family, photos, cards, subscriptions, paid-up-to dates, monthly fees, staff logins and books stay. It is switched off for ever by **Go live**.

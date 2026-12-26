@@ -12,6 +12,7 @@ from . import models as m
 from .api_access import _log_query, _utc, excel
 from .api_billing import accrue_contracts, bills_for
 from .api_desks import unsettled
+from .api_events import clock
 from .api_library import _setting
 from .api_members import get_member, today
 from .auth import current_user, require, require_any
@@ -133,7 +134,7 @@ def dashboard(user: m.User = Depends(current_user), s: Session = Depends(get_db)
             each = {names[k]: sum(v.values(), Decimal(0)) for k, v in open_.items()}
             card.update(big=f"BD {sum(each.values(), Decimal(0)):.3f}", rows=[[k, f"BD {v:.3f}"] for k, v in each.items()], link="#/desks" if allowed(role, "desks.receive") else None)
         elif code == "events":
-            card.update(link="#/events", rows=[[e.name, f"{e.day:%d/%m}" + (f", {e.starts}" if e.starts else "")] for e in s.scalars(
+            card.update(link="#/events", rows=[[e.name, f"{e.day:%d/%m}" + (f", {clock(e.starts)}" if e.starts else "")] for e in s.scalars(
                 select(m.Event).where(m.Event.end_day >= day, m.Event.cancelled.is_(False)).order_by(m.Event.day, m.Event.starts).limit(4))])
         elif code == "access":
             sub = _log_query(day, day, "", "", None).where(m.AccessLog.source != "test").order_by(None).subquery()

@@ -6,7 +6,8 @@
   const res = await fetch(path).catch(() => null);
   if (!res?.ok) { box.innerHTML = '<div class="res no"><b>Not found</b>Please ask BKS for the correct link.</div>'; return; }
   const e = await res.json(), F = e.form, two = e.end_day !== e.day, need = ' <span style="color:#9A1F1F">*</span>';
-  const head = `${e.brochure ? `<img class="poster" src="${esc(e.brochure)}" alt="">` : ''}<h1>${esc(e.name)}</h1><p>${show(e.day)}, ${esc(e.starts)}${two ? `<br>to ${show(e.end_day)}, ` : ' to '}${esc(e.ends)}<br>${esc(e.venue)}</p>${e.note ? `<p class="mu">${esc(e.note)}</p>` : ''}`;
+  const ap = t => { if (!t) return ''; const [h, m] = t.split(':'); return `${h % 12 || 12}:${m} ${h >= 12 ? 'PM' : 'AM'}`; };
+  const head = `${e.brochure ? `<img class="poster" src="${esc(e.brochure)}" alt="">` : ''}<h1>${esc(e.name)}</h1><p>${show(e.day)}, starts at ${ap(e.starts)}${two ? `<br>to ${show(e.end_day)}, ` : ', ends at '}${ap(e.ends)}<br>${esc(e.venue)}</p>${e.note ? `<p class="mu">${esc(e.note)}</p>` : ''}`;
   if (!e.open) { box.innerHTML = `<section class="box">${head}</section><div class="res no"><b>Registration is closed</b></div>`; return; }
   const input = (f, i) => `<label for="q${i}">${esc(f.label)}${f.required ? need : ''}</label>${f.type === 'choice' || f.type === 'yesno' ? `<select id="q${i}" ${f.required ? 'required' : ''}><option value="">Choose</option>${(f.type === 'yesno' ? ['Yes', 'No'] : f.choices).map(c => `<option>${esc(c)}</option>`).join('')}</select>` : `<input id="q${i}" type="${f.type}" ${f.type === 'number' ? 'step="any"' : ''} ${f.required ? 'required' : ''} maxlength="500">`}`;
   box.innerHTML = `<section class="box">${head}</section><form class="box" id="f">

@@ -26,7 +26,7 @@ from .pay import METHODS
 from .jobs import start
 from .reports import paid_dates
 from .services import audit, set_paid_till
-from .upload_format import pick, workbook
+from .upload_format import SHEETS, own_sheets, pick, workbook
 
 router = APIRouter(prefix="/admin/import")
 ADMIN = require("users.manage")
@@ -48,9 +48,11 @@ RECEIPTS = {"number": "Receipt number", "paid_on": "Receipt date", "name": "Rece
             "vat": "VAT percent inside the amount", "method": "Payment method", "bank": "Bank account", "reference": "Reference number"}
 LOANS = {"barcode": "Barcode", "book_no": "Book number", "member_number": "Member number", "old_member_number": "Old member number", "member_cpr": "Member CPR", "guest_mobile": "Guest mobile",
          "issued_on": "Issued date", "due_on": "Due date", "returned_on": "Returned date"}
+BOOKS = {"barcode": "Barcode", "book_no": "Book number", "name": "Name of the book", "author": "Author", "category": "Category", "publisher": "Publisher", "state": "State (Issued, or empty)"}
 KINDS = {"members": ("Members (with spouse and children in the same row, if any)", MEMBER, ["member_number"]), "family": ("Spouses and children", FAMILY, ["name"]),
          "payments": ("Old payments and invoice dates", PAYMENTS, ["number"]),
          "receipts": ("Account receipts, not membership (counted in the accounts)", RECEIPTS, ["number", "paid_on", "name", "ledger", "about", "amount", "method"]),
+         "books": ("Library books", BOOKS, ["barcode", "name"]),
          "loans": ("Library transactions (books issued and returned)", LOANS, ["issued_on"])}
 # Headings seen in the Odoo and Jotform files, in small letters, for the first guess.
 GUESS = {"members": {"member number": "member_number", "membership number": "member_number", "membership no": "member_number", "member no": "member_number", "old member number": "old_member_number", "old membership number": "old_member_number",
@@ -63,6 +65,7 @@ GUESS = {"members": {"member number": "member_number", "membership number": "mem
          "payments": {"member number": "member_number", "membership number": "member_number", "invoice number": "number", "receipt number": "number", "number": "number", "invoice/bill date": "invoice_date", "invoice date": "invoice_date", "payment date": "paid_on",
                       "date": "paid_on", "total": "amount", "amount total": "amount", "total signed": "amount", "journal": "method", "payment method": "method", "last membership date": "paid_till", "paid till": "paid_till", "description": "about", "reference": "about"},
          "receipts": {"number": "number", "date": "paid_on", "payment date": "paid_on", "customer": "name", "partner": "name", "payer": "name", "description": "about", "total": "amount", "journal": "method", "vat": "vat"},
+         "books": {"book no": "book_no", "book no.": "book_no", "name": "name", "title": "name", "book name": "name", "state": "state"},
          "loans": {"member": "member_number", "membership number": "member_number", "book no": "book_no", "book no.": "book_no", "issue date": "issued_on", "return date": "returned_on"}}
 
 
@@ -117,11 +120,28 @@ def format_file(user: m.User = Depends(ADMIN)):
 
 @router.post("/read")
 def read(kind: str = Form(...), file: UploadFile = File(...), user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
-    if kind not in KINDS:
+    if kind != "auto" and kind not in KINDS:
         raise HTTPException(422, "Unknown kind")
-    heads, rows = _read(file.file.read(20 * 1024 * 1024), file.filename or "", kind)
+    raw, name = file.file.read(20 * 1024 * 1024), file.filename or ""
+    if kind != "auto":
+        return _look(kind, *_read(raw, name, kind))
+    found = own_sheets(raw)
+    if not found:
+        raise HTTPException(422, "This is not the BKS upload format. Choose what is in the file, and read it again.")
+    parts, empty = [], []
+    for k in found:
+        try:
+            parts.append(_look(k, *_read(raw, name, k)))
+        except HTTPException:
+            empty.append(SHEETS[k])
+    if not parts:
+        raise HTTPException(422, "All sheets are empty. Fill them from row 2, save the file and choose it again.")
+    return {"parts": parts, "empty": empty}
+
+
+def _look(kind: str, heads: list[str], rows: list[tuple]) -> dict:
     sample = {h: next((str(_txt(r[i])) for r in rows[:200] if i < len(r) and _txt(r[i])), "") for i, h in enumerate(heads) if h}
-    return {"rows": len(rows), "headings": [h for h in heads if h], "sample": {k: v[:60] for k, v in sample.items()}, "fields": [{"key": k, "label": v} for k, v in KINDS[kind][1].items()],
+    return {"kind": kind, "label": KINDS[kind][0], "sheet": SHEETS[kind], "rows": len(rows), "headings": [h for h in heads if h], "sample": {k: v[:60] for k, v in sample.items()}, "fields": [{"key": k, "label": v} for k, v in KINDS[kind][1].items()],
             "guess": _guess(kind, heads), "required": KINDS[kind][2]}
 
 
@@ -423,6 +443,32 @@ def _receipts(w: Work, rows: list[tuple[int, dict]]):
         audit(s, w.user.username, "payment", p.id, "import", after={"number": p.receipt_no, "payer": p.payer_name, "amount": str(p.amount)})
 
 
+def _books(w: Work, rows: list[tuple[int, dict]]):
+    have = {b.barcode: b for b in w.s.scalars(select(m.Book))}
+    seen = set()
+    for i, r in rows:
+        code, name = r.get("barcode"), r.get("name")
+        if not code or not name and code not in have or code in seen or len(code) > 40:
+            w.wrong(i, f"{code}: listed twice, or too long" if code and (code in seen or len(code) > 40) else f"{code}: no name" if code else "no barcode")
+            continue
+        seen.add(code)
+        values = {k: r.get(k) for k in ("name", "book_no", "author", "category", "publisher")}
+        b = have.get(code)
+        if b is None:
+            if w.mode == "update":
+                w.wrong(i, f"{code}: this book is not in the system yet")
+                continue
+            b = have[code] = m.Book(barcode=code, name=name[:300], issued=(r.get("state") or "").lower() == "issued")
+            w.s.add(b)
+            w.created += 1
+            w.note(code, "New book", "", name)
+            n = len(w.changes)
+            w.put(b, code, values, i)
+            del w.changes[n:]
+        elif w.mode != "add" and w.put(b, f"{code} {b.name}", values, i):
+            w.updated += 1
+
+
 def _loans(w: Work, rows: list[tuple[int, dict]]):
     """Books that were issued before. An open row puts the book out; a row with a returned date is only history."""
     s = w.s
@@ -485,17 +531,31 @@ def _loans(w: Work, rows: list[tuple[int, dict]]):
 
 
 @router.post("/run")
-def run(kind: str = Form(...), matching: str = Form(...), mode: str = Form("both"), apply: bool = Form(False), beside: bool = Form(False), file: UploadFile = File(...),
+def run(kind: str = Form(""), matching: str = Form("{}"), parts: str = Form(""), mode: str = Form("both"), apply: bool = Form(False), beside: bool = Form(False), file: UploadFile = File(...),
         user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
     """`beside`: do it beside the website, and answer at once with the number of the job."""
-    if kind not in KINDS or mode not in ("add", "update", "both"):
+    try:
+        todo = [(x["kind"], json.dumps(x["matching"])) for x in json.loads(parts)] if parts else [(kind, matching)]
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(422, "The matching is not correct")
+    if not todo or any(k not in KINDS for k, _ in todo) or mode not in ("add", "update", "both"):
         raise HTTPException(422, "Unknown choice")
+    todo.sort(key=lambda x: list(SHEETS).index(x[0]))  # members first, because the others belong to them
     raw, name = file.file.read(20 * 1024 * 1024), file.filename or ""
-    work = lambda own, who: _work(own, who, kind, matching, mode, apply, raw, name)
+
+    def work(own, who):
+        """All sheets together: either everything is saved, or nothing."""
+        out = [_work(own, who, k, x, mode, raw, name) for k, x in todo]
+        for (k, _), x in zip(todo, out):
+            x["applied"] = apply
+            if apply:
+                audit(own, who.username, "system", 0, "import_" + k, after={i: x[i] for i in ("rows", "created", "updated", "family", "problem_count")})
+        own.commit() if apply else own.rollback()  # a preview never saves anything
+        return {"parts": out} if parts else out[0]
     return start(s, user, work) if beside else work(s, user)
 
 
-def _work(s: Session, user: m.User, kind: str, matching: str, mode: str, apply: bool, raw: bytes, name: str) -> dict:
+def _work(s: Session, user: m.User, kind: str, matching: str, mode: str, raw: bytes, name: str) -> dict:
     heads, rows = _read(raw, name, kind)
     try:
         match = {k: v for k, v in json.loads(matching).items() if v}
@@ -509,19 +569,14 @@ def _work(s: Session, user: m.User, kind: str, matching: str, mode: str, apply: 
     if kind in ("family", "payments", "loans") and not {"member_number", "old_member_number", "member_cpr", *(["guest_mobile"] if kind == "loans" else [])} & set(match):
         lost.append("the member")
     if lost:
-        raise HTTPException(422, "Choose the column for: " + ", ".join(lost))
+        raise HTTPException(422, f"{SHEETS[kind]}: choose the column for " + ", ".join(lost))
     at = {k: heads.index(v) for k, v in match.items()}
     clean = [(i, {k: (cpr if k.endswith("cpr") else _keep)(r[c]) if c < len(r) else None for k, c in at.items()}) for i, r in enumerate(rows, start=2)]
     w = Work(s, user, mode)
-    {"members": _members, "family": _family, "payments": _payments, "receipts": _receipts, "loans": _loans}[kind](w, clean)
+    {"members": _members, "family": _family, "payments": _payments, "receipts": _receipts, "books": _books, "loans": _loans}[kind](w, clean)
     w.finish()
-    out = {"applied": apply, "rows": len(rows), "created": w.created, "updated": w.updated, "family": w.family, "changes": w.changes, "problems": sorted(w.problems, key=lambda p: int(p[4:].split(":")[0]))[:300], "problem_count": len(w.problems)}
-    if apply:
-        audit(s, user.username, "system", 0, "import_" + kind, after={k: out[k] for k in ("rows", "created", "updated", "family", "problem_count")})
-        s.commit()
-    else:
-        s.rollback()  # a preview never saves anything
-    return out
+    s.flush()  # the next sheet sees what this one added
+    return {"kind": kind, "sheet": SHEETS[kind], "rows": len(rows), "created": w.created, "updated": w.updated, "family": w.family, "changes": w.changes, "problems": sorted(w.problems, key=lambda p: int(p[4:].split(":")[0]))[:300], "problem_count": len(w.problems)}
 
 
 def _keep(v) -> str | None:

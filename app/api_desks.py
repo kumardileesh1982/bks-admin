@@ -190,11 +190,13 @@ def work_out(s: Session, d: m.Desk, body: Pay) -> tuple[Decimal, dict, m.Member 
         raise HTTPException(409, "This member is on hold or has left. No service can be used as a member.")
     if c.month and not body.month:
         raise HTTPException(422, "Choose the month this payment is for")
-    left, note = None, None
+    left, note, grace = None, None, None
     if member and c.discount:
         paid = paid_dates(s, member.id).get(member.id)
         if paid is None or today() > paid + timedelta(days=c.grace):
-            note = "No member discount: the membership is not paid up to date" + (f" (paid up to {paid:%d/%m/%Y})" if paid else "")
+            note = "No member discount: the membership is not paid up to date" + (f" (paid up to {paid:%d/%m/%Y}" + (f", grace period {c.grace} days" if c.grace else "") + ")" if paid else "")
+        elif today() > paid:
+            grace = f"In the grace period: paid up to {paid:%d/%m/%Y}, discount given until {paid + timedelta(days=c.grace):%d/%m/%Y}"
     if member and c.discount and not note:
         left = max(0, c.max_qty - _used(s, d, member, c.per)) if c.max_qty else 10 ** 6
     lines, before, off, discounted, used = [], ZERO, ZERO, 0, set()
@@ -218,7 +220,7 @@ def work_out(s: Session, d: m.Desk, body: Pay) -> tuple[Decimal, dict, m.Member 
         before, off = before + full, off + cut
         lines.append({"name": i.name, "quantity": qty, "full": f"{full:.3f}", "discount": f"{cut:.3f}", "amount": f"{full - cut:.3f}"})
     total = money(before - off)
-    details = {"lines": lines, "before": f"{before:.3f}", "discount": f"{off:.3f}", "discount_text": " and ".join(sorted(used)) if off else None, "note": note, "discounted": discounted, "letterhead": c.letterhead or any((c.items.get(i.name) or Item()).letterhead for i in items if i.name in names),
+    details = {"lines": lines, "before": f"{before:.3f}", "discount": f"{off:.3f}", "discount_text": " and ".join(sorted(used)) if off else None, "note": note, "grace": grace, "discounted": discounted, "letterhead": c.letterhead or any((c.items.get(i.name) or Item()).letterhead for i in items if i.name in names),
                "month": body.month if c.month else None, "member": bool(member) if c.member else None}
     return total, details, member
 
@@ -241,7 +243,7 @@ def receive(desk_id: int, body: Pay, user: m.User = Depends(USE), s: Session = D
         raise HTTPException(409, f"The amount is now BD {total:.3f}. Please check it again.")
     if total <= ZERO:
         raise HTTPException(422, "There is nothing to pay")
-    details.pop("note")
+    details.pop("note"), details.pop("grace")
     details["mobile"] = "".join(x for x in body.mobile or "" if x.isdigit() or x == "+") or None if config(d).mobile else None
     how = read(s, body.parts, body.method or "cash", total)
     about = ", ".join(x["name"] + (f" x {x['quantity']}" if x["quantity"] > 1 else "") for x in details["lines"])[:270]

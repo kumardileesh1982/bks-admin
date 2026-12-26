@@ -11,13 +11,14 @@ const wish = x => {
   box.innerHTML = x.people.length > 1 ? `<h1>${esc(x.title)}</h1><div class="faces">${x.people.map(p => `<div>${face(p)}<b>${esc(p.name)}</b>${on(p)}</div>`).join('')}</div>`
     : `<div class="faces"><div>${face(x.people[0])}</div></div><div><p class="kind">${esc(x.title)}</p><h1>${esc(x.people[0].name)}</h1><p>${on(x.people[0])}${x.kind === 'weddings' ? '<br>To you and your family' : ''}<br>Bahrain Keraleeya Samajam</p></div>`;
 };
+const ap = t => { if (!t) return ''; const [h, m] = t.split(':'); return `${h % 12 || 12}:${m} ${h >= 12 ? 'PM' : 'AM'}`; };
 const show = x => {
   if (x.people) { box.style.animation = 'none'; wish(x); void box.offsetWidth; box.style.animation = ''; return; }
   const pic = x.picture ? `<img class="pic" src="${esc(x.picture)}" alt="">` : '';
   box.className = 'slide' + (x.kind === 'sponsors' ? ' logo' : pic ? '' : ' no');
   box.style.animation = 'none'; void box.offsetWidth; box.style.animation = '';
   if (x.kind === 'sponsors') box.innerHTML = `${pic}<div><p class="kind">Our sponsor</p><h1>${esc(x.title)}</h1></div>`;
-  if (x.kind === 'events') box.innerHTML = `${pic}<div><p class="kind">Coming event</p><h1>${esc(x.title)}</h1><p><b>${day(x.day)}${x.end_day && x.end_day !== x.day ? '<br>to ' + day(x.end_day) : ''}</b>${x.time ? '<br>' + esc(x.time) : ''}${x.venue ? '<br>' + esc(x.venue) : ''}</p>${x.text ? `<p>${esc(x.text.slice(0, 220))}</p>` : ''}</div>`;
+  if (x.kind === 'events') box.innerHTML = `${pic}<div><p class="kind">Coming event</p><h1>${esc(x.title)}</h1><p><b>${day(x.day)}${x.end_day && x.end_day !== x.day ? '<br>to ' + day(x.end_day) : ''}</b>${x.time ? '<br><b class="tm">Starts at ' + ap(x.time) + '</b>' : ''}${x.venue ? '<br>' + esc(x.venue) : ''}</p>${x.text ? `<p>${esc(x.text.slice(0, 220))}</p>` : ''}</div>`;
   if (x.kind === 'offers') box.innerHTML = `${pic}<div><p class="kind">${esc(x.label)} for BKS members</p><h1>${esc(x.title)}</h1><p>${x.sponsor ? `<b>${esc(x.sponsor)}</b><br>` : ''}${esc((x.text || '').slice(0, 220))}</p><p>${x.note ? esc(x.note) + '. ' : ''}Until ${day(x.until)}</p></div>`;
   if (x.kind === 'notices') box.innerHTML = `${pic}<div><p class="kind">Notice</p><h1>${esc(x.title)}</h1>${x.text ? `<p>${esc(x.text.slice(0, 420))}</p>` : ''}</div>`;
 };
@@ -60,6 +61,6 @@ const load = async () => {
 const awake = () => navigator.wakeLock?.request('screen').catch(() => {});
 full.addEventListener('click', awake);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) awake(); });
-const clock = () => { document.getElementById('t').textContent = new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bahrain'}); };
+const clock = () => { document.getElementById('t').textContent = new Date().toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Bahrain'}); };
 setInterval(clock, 5000); setInterval(load, 60000);
 clock(); awake(); home('Welcome'); load();

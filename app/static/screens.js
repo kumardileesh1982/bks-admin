@@ -25,6 +25,7 @@ async function openOn(url, name, which) {
   if (!window.open(url, name, size)) throw new Error('The browser blocked the new window. Allow pop-ups for this website and press again.');
 }
 
+export const openSecond = () => { save('bks-screen-on', '1'); return openOn('/static/screen.html', 'bks-pay', Number(read('bks-screen-pay') || 2)); };
 /* The switch on the payment pages. */
 export function screenBar() {
   if (Number(read('bks-screen-pay') || 2) === 1) return;

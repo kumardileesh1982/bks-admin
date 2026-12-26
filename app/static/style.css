@@ -55,3 +55,8 @@ section .btn.p:not(.s){margin-top:12px}.fields .btn.p:not(.s),.tabs .btn{margin-
 @media(max-width:800px){.bar{flex-direction:row;flex-wrap:wrap;gap:8px;align-items:center}.bar b,.bar nav{flex:0 0 100%}.bar nav i{display:none}.bar span{flex:1}.bar button{margin:0;padding:6px 12px;font-size:13px}}
 .lnk{background:none;border:0;padding:0;color:var(--brand);font:inherit;font-size:13px;text-decoration:underline;cursor:pointer}summary.lnk{font-size:15px;font-weight:600}
 textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid #AEB6B1;border-radius:8px;resize:vertical}
+
+/* shortcut buttons */
+.sc{display:flex;flex-wrap:wrap;gap:12px}.sc button{font:inherit;font-weight:600;color:#fff;border:0;border-radius:12px;padding:16px 20px;min-height:56px;cursor:pointer}.sc button:hover{filter:brightness(1.12)}.sc .set{background:none;color:var(--brand);border:1px dashed #8D9791;font-weight:400}#sco{flex-basis:100%}#sco:empty{display:none}
+.scl{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}.sct{color:#fff;border-radius:8px;padding:9px 12px;font-weight:600;min-width:170px}.cols_{display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:180px}.lib .cols_ button{width:28px;height:28px;min-height:0;padding:0;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #8D9791}.lib .cols_ [aria-checked=true]{box-shadow:0 0 0 3px var(--ink)}
+@media(max-width:600px){.sc button{flex:1 1 42%}}

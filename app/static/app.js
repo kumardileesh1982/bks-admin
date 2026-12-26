@@ -279,7 +279,7 @@ async function draw() {
   if (page === 'access' && can('access.view')) return accessView(arg);
   if (page === 'gate' && can('access.check')) return gateView();
   if (page === 'dues' && seesDues()) return duesView(arg);
-  if (page === 'waivers' && (can('waiver.request') || can('waiver.approve'))) return waiversView(arg);
+  if (page === 'waivers' && (can('waiver.request') || can('waiver.approve') || can('waiver.approve_large'))) return waiversView(arg);
   if (page === 'waive' && arg && can('waiver.request')) return waiveView(decodeURIComponent(arg));
   if (page === 'staff' && can('users.manage')) return staffView();
   if (page === 'activity' && can('users.manage')) return auditView();

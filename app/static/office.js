@@ -1,6 +1,7 @@
 /* Dashboard, dues, waive off, staff logins, general settings and the activity log. */
 import { act, api, bd, can, date, download, esc, go, jf, me, shell, showError } from './app.js';
 import { searchFor } from './members.js';
+import { shortcutBar, wireShortcuts } from './shortcuts.js';
 
 const $ = id => document.getElementById(id);
 const time = at => new Date(at).toLocaleString('en-GB', {timeZone: 'Asia/Bahrain', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
@@ -14,9 +15,10 @@ export async function boardView() {
     const inside = `<h2>${esc(c.title)}</h2>${c.big != null ? `<div class="big">${esc(c.big)}</div>` : ''}${rows}`;
     return c.link ? `<a class="card" href="${c.link}">${inside}</a>` : `<div class="card">${inside}</div>`;
   };
-  shell(`<div><h1>Dashboard</h1><div class="mu">${new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'})}</div></div>
+  shell(`<div><h1>Dashboard</h1><div class="mu">${new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'})}</div></div>${shortcutBar()}
     ${can('members.view') ? '<form id="sf" class="tabs"><input id="sq" type="search" placeholder="Find a member: number, name or mobile" aria-label="Find a member" style="flex:1;max-width:480px"><button class="btn p">Find</button></form>' : ''}
     ${cards.length ? `<div class="stats">${cards.map(one).join('')}</div>` : can('access.check') ? '<a class="btn p" style="align-self:start" href="#/gate">Open the gate check</a>' : '<div class="mu">No cards are switched on for your role.</div>'}`);
+  wireShortcuts(boardView);
   if ($('sf')) $('sf').onsubmit = e => {
     e.preventDefault();
     searchFor(jf('sq'));

@@ -222,6 +222,7 @@ class User(Base):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime)  # UTC, no timezone
     title: Mapped[str | None] = mapped_column(String(100))  # the position, such as General Secretary; only words
     perms: Mapped[list | None] = mapped_column(JSON)  # what the admin ticked; empty: as the role
+    shortcuts: Mapped[list | None] = mapped_column(JSON)  # own dashboard buttons: [{code, color}]
     cards_off: Mapped[list | None] = mapped_column(JSON)  # dashboard cards this person does not see
 
 

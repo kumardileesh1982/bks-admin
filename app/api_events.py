@@ -77,6 +77,14 @@ class Registration(BaseModel):
     answers: dict[str, str] = Field({}, max_length=20)
 
 
+def clock(t: str | None) -> str:
+    """19:00 as 7:00 PM."""
+    if not t:
+        return ""
+    h, mm = t.split(":")
+    return f"{int(h) % 12 or 12}:{mm} {'PM' if int(h) >= 12 else 'AM'}"
+
+
 def _get(s: Session, event_id: int) -> m.Event:
     e = s.get(m.Event, event_id)
     if e is None:
@@ -100,7 +108,7 @@ def _check(s: Session, body: EventIn, own: int = 0):
     same_venue = _setting(s, "event_all_venues", "1") != "1"
     for e in s.scalars(select(m.Event).where(m.Event.day <= last, m.Event.end_day >= body.day, m.Event.cancelled.is_(False), m.Event.id != own, m.Event.starts.is_not(None))):
         if f"{e.day} {e.starts}" < end and begin < f"{e.end_day} {e.ends}" and (not same_venue or (e.venue or "").lower() == body.venue.lower()):
-            raise HTTPException(409, f"This overlaps with {e.name} ({e.venue or 'no venue'}, {e.day:%d/%m} {e.starts} to {e.end_day:%d/%m} {e.ends}). Choose another time{' or venue' if same_venue else ''}.")
+            raise HTTPException(409, f"This overlaps with {e.name} ({e.venue or 'no venue'}, {e.day:%d/%m} {clock(e.starts)} to {e.end_day:%d/%m} {clock(e.ends)}). Choose another time{' or venue' if same_venue else ''}.")
 
 
 def _values(body: EventIn) -> dict:

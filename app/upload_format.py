@@ -1,7 +1,7 @@
 """The Excel format for uploads: one file with a sheet for each kind. The headings are the ones the import knows by itself."""
 from io import BytesIO
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -10,7 +10,7 @@ from .importer import BLOOD
 
 SHEETS = {"members": "Members", "family": "Family", "payments": "Old payments", "receipts": "Account receipts", "books": "Library books", "loans": "Library transactions"}
 WHERE = {"members": "Admin > Import > Members", "family": "Admin > Import > Spouses and children", "payments": "Admin > Import > Old payments and invoice dates",
-         "receipts": "Admin > Import > Account receipts", "books": "Library > Add books > Import", "loans": "Admin > Import > Library transactions"}
+         "receipts": "Admin > Import > Account receipts", "books": "Admin > Import > Library books", "loans": "Admin > Import > Library transactions"}
 WHAT = {"members": "One row for each main member.", "family": "One row for each spouse or child. Upload after Members.",
         "payments": "Membership payments made in the old software. For information only: they are not counted in the accounts here.",
         "receipts": "Receipts that are not membership, such as donation, hall rent or sponsorship. They ARE counted in the accounts and the Tally export.",
@@ -51,7 +51,7 @@ def workbook(kinds: dict) -> bytes:
     head, line = PatternFill("solid", fgColor="143F3B"), Side(style="thin", color="C9D1CD")
     need, white, box = PatternFill("solid", fgColor="FFF2B3"), Font(name=FONT, bold=True, color="FFFFFF"), Border(bottom=line)
     rows = [("BKS upload format", True), ("1. Fill the sheets you need. Start from row 2 and do not change the headings in row 1.", False), ("2. A yellow heading is needed. The others can stay empty.", False),
-            ("3. Write dates as day/month/year, such as 31/12/2026. Keep the zero in front of a CPR.", False), ("4. Upload this same file once for each sheet, in the order below. The system takes the right sheet by itself.", False),
+            ("3. Write dates as day/month/year, such as 31/12/2026. Keep the zero in front of a CPR.", False), ("4. Upload this file once in Import and export. The system reads every filled sheet by itself, in the order below.", False),
             ("5. Always press Show a preview first. Nothing is saved before you press Save.", False), ("6. This file holds personal details. Keep it safe and send it only to the BKS office.", False)]
     for i, (text, big) in enumerate(rows, start=1):
         start.cell(i, 1, text).font = Font(name=FONT, bold=big, size=16 if big else 11)
@@ -102,6 +102,15 @@ def workbook(kinds: dict) -> bytes:
     out = BytesIO()
     wb.save(out)
     return out.getvalue()
+
+
+def own_sheets(raw: bytes) -> list[str]:
+    """The kinds that have their own sheet in this file: our format, also after saving it in another program."""
+    try:
+        names = [n.strip().lower() for n in load_workbook(BytesIO(raw), read_only=True).sheetnames]
+    except Exception:
+        return []
+    return [k for k, title in SHEETS.items() if any(n.startswith(title.lower()) for n in names)]
 
 
 def pick(wb, kind: str):

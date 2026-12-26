@@ -44,3 +44,4 @@ body.framed{background:#000}body.framed main,body.framed #foot,body.inside #fs{d
 /* the second screen: the slideshow plays, and a bill or receipt comes down over it */
 #idle{position:fixed;inset:0;width:100%;height:100%;border:0}body.playing main{position:relative;z-index:2;background:#143F3B;animation:down .7s cubic-bezier(.2,.8,.2,1)}body.playing main.home{visibility:hidden;animation:none}body.playing #fs{z-index:3;top:16px;bottom:auto}
 @keyframes down{from{transform:translateY(-100%)}}@media(prefers-reduced-motion:reduce){body.playing main{animation:none}}
+.slide .tm{font-size:1.2em}

@@ -76,7 +76,22 @@ def login(body: LoginIn, s: Session = Depends(get_db)):
 @router.get("/auth/me")
 def me(user: m.User = Depends(current_user)):
     return {"username": user.username, "full_name": user.full_name, "role": user.role,
-            "must_change_password": user.must_change_password, "title": user.title, "permissions": sorted(perms_of(user))}
+            "must_change_password": user.must_change_password, "title": user.title, "shortcuts": user.shortcuts or [], "permissions": sorted(perms_of(user))}
+
+
+class Shortcut(BaseModel):
+    code: str = Field(pattern=r"^[a-z]{2,20}$")
+    color: str = Field(pattern=r"^[a-z]{2,10}$")
+
+
+@router.put("/auth/shortcuts")
+def shortcuts(body: list[Shortcut], user: m.User = Depends(current_user), s: Session = Depends(get_db)):
+    """The own buttons on the dashboard. They only open pages; the permissions still decide what works there."""
+    if len(body) > 10 or len({x.code for x in body}) != len(body):
+        raise HTTPException(422, "Choose at most 10 different buttons")
+    user.shortcuts = [x.model_dump() for x in body]
+    s.commit()
+    return {"ok": True}
 
 
 class PasswordIn(BaseModel):

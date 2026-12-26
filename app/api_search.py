@@ -51,7 +51,8 @@ class Find(BaseModel):
     age_to: int | None = Field(None, ge=0, le=120)
     has: Literal["", "spouse", "children", "family", "associate", "vehicle", "photo"] = ""
     missing: Literal["", "email", "mobile", "whatsapp", "cpr", "date_of_birth", "photo", "card", "membership"] = ""
-    sort: Literal["name", "member_number", "paid_up_to", "amount_due", "date_joined"] = "name"
+    sort: Literal["name", "member_number", "company_name", "paid_up_to", "amount_due", "date_joined", "status"] = "name"
+    desc: bool | None = None  # empty: the highest amount first, everything else from A or the oldest
     page: int = Field(0, ge=0)
 
 
@@ -165,14 +166,12 @@ def find(body: Find, user: m.User = Depends(require("members.view")), s: Session
     cpr, size = allowed(user, "members.edit"), 50
     words = body.q.lower().split()[:8]
     rows = [x for x in _load(s, body.who) if _match(x, body, words, cpr)]
-    if body.sort == "amount_due":
-        rows.sort(key=lambda x: (-x["amount_due"], x["name"]))
-    elif body.sort == "member_number":
-        rows.sort(key=lambda x: (len(x["member_number"]), x["member_number"]))
-    elif body.sort == "name":
-        rows.sort(key=lambda x: x["name"].lower())
-    else:
-        rows.sort(key=lambda x: (x[body.sort] is None, x[body.sort] or date.min))
+    rows.sort(key=lambda x: x["name"].lower())
+    value = {"member_number": lambda x: (len(x["member_number"]), x["member_number"]), "amount_due": lambda x: x["amount_due"]}.get(
+        body.sort, lambda x: v.lower() if isinstance(v := x[body.sort], str) else v)
+    known = [x for x in rows if x[body.sort] not in (None, "")]  # empty ones stay at the end, in both directions
+    blank = [x for x in rows if x[body.sort] in (None, "")]
+    rows = sorted(known, key=value, reverse=body.sort == "amount_due" if body.desc is None else body.desc) + blank
     exact = body.q.strip().lower()
     if exact:  # a full member number comes first
         rows.sort(key=lambda x: exact not in (x["member_number"].lower(), (x["old_member_number"] or "").lower()))
