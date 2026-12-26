@@ -44,7 +44,7 @@ def _qr(text: str) -> Response:
 
 def _person(p: dict) -> dict:
     v, o = p["verdict"], p["manual"]
-    return {"key": p["id"], "member_number": p["member_number"], "family_id": p["family_id"], "name": p["name"], "relation": p["relation"], "status": p["status"],
+    return {"key": p["id"], "member_number": p["member_number"], "number": p["number"], "family_id": p["family_id"], "name": p["name"], "relation": p["relation"], "status": p["status"],
             "paid_up_to": p["paid_up_to"], "plates": p["plates"], "allowed": v.allowed, "reason": v.reason, "until": v.until, "manual": v.manual,
             "manual_reason": o.reason if v.manual and o else None, "vip": p["vip"], "groups": p["groups"],
             "code": p["code"] if p["code"] and len(p["code"]) <= CARD_MAX else None, "chip": p["chip"],
@@ -83,14 +83,14 @@ def people(q: str = "", state: Literal["all", "allowed", "blocked", "manual", "v
     elif state == "vip":
         only = s.scalars(select(m.Member.id).where(m.Member.vip)).all()
     elif q and not vehicles:
-        only = s.scalars(select(m.Member.id).where(or_(m.Member.name.ilike(f"%{q}%"), m.Member.member_number.like(f"{q}%"), m.Member.id.in_(select(m.FamilyMember.member_id).where(m.FamilyMember.name.ilike(f"%{q}%")))))
+        only = s.scalars(select(m.Member.id).where(or_(m.Member.name.ilike(f"%{q}%"), m.Member.member_number.like(f"{q}%"), m.Member.member_number == q[:-1] + "0", m.Member.id.in_(select(m.FamilyMember.member_id).where(m.FamilyMember.name.ilike(f"%{q}%")))))
                          .order_by(m.Member.name).limit(200)).all()
     rows = []
     for p in everyone(s, today(), only=only):
         v = p["verdict"]
         if vehicles and not p["plates"] or state == "manual" and not v.manual or state in ("allowed", "blocked") and v.allowed != (state == "allowed"):
             continue
-        if q and not (q in p["name"].lower() or p["member_number"].startswith(q) or plate and any(plate in x for x in p["plates"])):
+        if q and not (q in p["name"].lower() or p["member_number"].startswith(q) or (p["number"] or "").startswith(q) or plate and any(plate in x for x in p["plates"])):
             continue
         rows.append(p)
     return {"total": len(rows), "rows": [_person(p) for p in rows[:100]]}
@@ -381,7 +381,7 @@ def check(body: Code, user: m.User = Depends(require("access.check")), s: Sessio
             who, reason = fam.name, "Card cancelled"
         else:
             v = row["verdict"]
-            who = f"{row['member_number']} {row['name']}" if card_ else f"{row['name']} ({row['relation']} of {row['member_number']})"
+            who = f"{row['member_number']} {row['name']}" if card_ else f"{row['number'] or ''} {row['name']} ({row['relation']} of {row['member_number']})".strip()
             ok, reason, until = v.allowed, v.reason, v.until
             stop = ok and _by_mode(s, mode, event_id, member_id, None, groups)
             if stop:

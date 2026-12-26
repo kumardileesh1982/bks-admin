@@ -16,6 +16,7 @@ from .api_members import today
 from .auth import require
 from .deps import get_db
 from .groups import all_groups, of, vip_id
+from .numbers import number_of
 from .permissions import allowed
 from .reports import dues, paid_dates
 from .services import apply_expired_holds, audit
@@ -26,11 +27,11 @@ CATEGORIES = {"blood_group": "Blood group", "education": "Education", "professio
               "company_name": "Company", "kerala_district": "Kerala district", "interests": "Interests", "other_clubs": "Other clubs"}
 MANY = {"interests", "other_clubs"}  # several values in one field, separated by commas
 BLANK = "-"
-LABELS = {"category": "Member or associate", "groups": "Categories", "main_member": "Main member", "member_number": "Member number", "old_member_number": "Old number", "cpr": "CPR", "whatsapp": "WhatsApp", "date_joined": "Date joined",
+LABELS = {"own_number": "Own number", "category": "Member or associate", "groups": "Categories", "main_member": "Main member", "member_number": "Member number", "old_member_number": "Old number", "cpr": "CPR", "whatsapp": "WhatsApp", "date_joined": "Date joined",
           "company_name": "Company", "status": "Status", "subscriptions": "Subscriptions", "paid_up_to": "Paid up to", "months_due": "Months due",
           "amount_due": "Amount due (BD)", "age": "Age", "spouse": "Spouse", "children": "Children", "vehicles": "Vehicles", "address_bahrain": "Bahrain address", "address_india": "India address",
           "emergency_bahrain": "Emergency contact Bahrain", "emergency_india": "Emergency contact India"}
-ORDER = ["category", "groups", "member_number", "main_member", "old_member_number", "title", "name", "status", "mobile", "whatsapp", "phone", "email", "subscriptions", "paid_up_to",
+ORDER = ["category", "groups", "own_number", "member_number", "main_member", "old_member_number", "title", "name", "status", "mobile", "whatsapp", "phone", "email", "subscriptions", "paid_up_to",
          "months_due", "amount_due", "date_joined", "cpr", "date_of_birth", "date_of_wedding", "age", "blood_group", "education", "profession", "designation", "company_name",
          "address_bahrain", "address_india", "kerala_district", "spouse", "children", "associate_member", "vehicles", "interests", "other_clubs",
          "emergency_bahrain", "emergency_india", "proposed_by", "seconded_by"]
@@ -100,7 +101,7 @@ def _load(s: Session, who: str = "member") -> list[dict]:
         x.update(id=r.id, member_number=r.member_number, status=r.status, months_due=o[0], amount_due=o[1], paid_up_to=paid.get(r.id),
                  subs=subs.get(("M", r.id), {}), age=_age(r.date_of_birth, day), photo=(r.id, "member") in pictures, card=r.id in cards, printed=cards.get(r.id), group_ids=(ids := of(r.vip, r.groups, v)), groups=", ".join(names[g] for g in ids if g in names), plates=plates_of(extra),
                  spouse=", ".join(fam["spouse"]) or extra.get("spouse"), children=", ".join(fam["child"]) or extra.get("children"),
-                 key=f"M{r.id}", family_id=None, relation="member", category=CATEGORY["member"], main_member=None)
+                 key=f"M{r.id}", family_id=None, relation="member", category=CATEGORY["member"], main_member=None, own_number=r.member_number)
         main[r.id] = x
         if who in ("member", "all"):
             out.append(x)
@@ -113,7 +114,7 @@ def _load(s: Session, who: str = "member") -> list[dict]:
         x.update(id=f.id, member_number=top["member_number"], old_member_number=top["old_member_number"], status=top["status"], address_bahrain=top["address_bahrain"],
                  address_india=top["address_india"], kerala_district=top["kerala_district"], months_due=o[0], amount_due=o[1], paid_up_to=None, subs=subs.get(("F", f.id), {}),
                  age=_age(f.date_of_birth, day), photo=(f.member_id, f"f{f.id}") in pictures, card=True, printed=f.printed_on, group_ids=top["group_ids"], groups=top["groups"], plates=[], key=f"F{f.id}", family_id=f.id, relation=f.relation,
-                 category=CATEGORY[f.relation], main_member=top["name"])
+                 category=CATEGORY[f.relation], main_member=top["name"], own_number=number_of(top["member_number"], f.digit))
         out.append(x)
     return out
 
@@ -137,7 +138,7 @@ def _match(x: dict, f: Find, words: list[str], cpr: bool) -> bool:
     if f.has and not own[f.has] or f.missing and (own[f.missing] if f.missing in own else x[f.missing]):
         return False
     if words:
-        text = " ".join(str(x[k] or "") for k in ("member_number", "old_member_number", "name", "mobile", "whatsapp", "phone", "email", "company_name", "main_member",
+        text = " ".join(str(x[k] or "") for k in ("member_number", "own_number", "old_member_number", "name", "mobile", "whatsapp", "phone", "email", "company_name", "main_member",
                                                   "spouse", "children", *(["cpr"] if cpr else []))).lower()
         plates = " ".join(x["plates"]).lower()
         return all(w in text or clean_plate(w).lower() and clean_plate(w).lower() in plates for w in words)
@@ -177,9 +178,9 @@ def find(body: Find, user: m.User = Depends(require("members.view")), s: Session
     rows = sorted(known, key=value, reverse=body.sort == "amount_due" if body.desc is None else body.desc) + blank
     exact = body.q.strip().lower()
     if exact:  # a full member number comes first
-        rows.sort(key=lambda x: exact not in (x["member_number"].lower(), (x["old_member_number"] or "").lower()))
+        rows.sort(key=lambda x: exact not in ((x["own_number"] or "").lower(), x["member_number"].lower(), (x["old_member_number"] or "").lower()))
     return {"total": len(rows), "amount_due": f"{sum(x['amount_due'] for x in rows):.3f}", "keys": [x["key"] for x in rows], "size": size,
-            "rows": [{k: x[k] for k in ("key", "family_id", "category", "main_member", "member_number", "old_member_number", "name", "mobile", "company_name", "status", "group_ids", "paid_up_to", "months_due")}
+            "rows": [{k: x[k] for k in ("key", "family_id", "category", "main_member", "member_number", "own_number", "old_member_number", "name", "mobile", "company_name", "status", "group_ids", "paid_up_to", "months_due")}
                      | {"amount_due": f"{x['amount_due']:.3f}", "subscriptions": list(x["subs"].values())} for x in rows[body.page * size:(body.page + 1) * size]]}
 
 

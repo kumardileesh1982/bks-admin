@@ -47,6 +47,7 @@ from .deps import SessionLocal, engine
 from .groups import seed_groups
 from .messaging import worker
 from .migrate import run_migrations
+from .numbers import allocate
 from .security import hash_password
 from .services import audit, seed_defaults
 
@@ -74,6 +75,9 @@ async def lifespan(app: FastAPI):
         seed_lists(s)
         seed_ledgers(s)
         seed_groups(s)
+        n = allocate(s)
+        if n:
+            audit(s, "system", "system", 0, "family_numbers", after={"given": n})
         bootstrap_admin(s)
         s.commit()
     stop = threading.Event()

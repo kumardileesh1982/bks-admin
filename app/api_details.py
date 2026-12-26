@@ -18,10 +18,12 @@ from .api_messages import after_join
 from .groups import all_groups, put, vip_id
 from .auth import require
 from .deps import get_db
+from .numbers import allocate, next_main
 from .permissions import allowed
 from .services import audit
 
 router = APIRouter()
+ENDS = "A main member's number ends with 0, such as 10250. The spouse then gets 1 and the children 2, 3 and so on"
 
 COLUMNS = ["title", "name", "cpr", "old_member_number", "date_joined", "date_of_birth", "blood_group", "education",
            "mobile", "whatsapp", "phone", "email", "address_bahrain", "address_india", "kerala_district",
@@ -105,6 +107,8 @@ def save(member_number: str, body: Details, user: m.User = Depends(require("memb
             raise HTTPException(403, "Only the admin and the Office Secretary can change the member number")
         if len(number) > 20 or s.scalar(select(m.Member.id).where(m.Member.member_number == number)):
             raise HTTPException(409, "This member number is already used or is too long")
+        if number.isdigit() and not number.endswith("0"):
+            raise HTTPException(422, ENDS)
     if "name" in values and not values["name"]:
         raise HTTPException(422, "Name cannot be empty")
     _check_lengths(values)
@@ -115,6 +119,8 @@ def save(member_number: str, body: Details, user: m.User = Depends(require("memb
     before, after, extra = {}, {}, dict(member.extra or {})
     if number and number != member.member_number:
         before["member_number"], after["member_number"], member.member_number = member.member_number, number, number
+        s.flush()
+        allocate(s, member.id)  # the family numbers follow the main number
     for k, v in values.items():
         old = extra.get(k) if k in EXTRA else getattr(member, k)
         if old == v:
@@ -163,8 +169,9 @@ def add(body: NewMember, request: Request, tasks: BackgroundTasks, user: m.User 
         raise HTTPException(422, "The proposer and the seconder must be two different members")
     number = values.pop("member_number", None)
     if not number:
-        used = [int(n) for n in s.scalars(select(m.Member.member_number)) if n.isdigit()]
-        number = str(max(used, default=10000) + 1)
+        number = next_main(s.scalars(select(m.Member.member_number)).all())
+    elif number.isdigit() and not number.endswith("0"):
+        raise HTTPException(422, ENDS)
     if len(number) > 20 or s.scalar(select(m.Member).where(m.Member.member_number == number)):
         raise HTTPException(409, "This member number is already used or is too long")
     _check_lengths(values)

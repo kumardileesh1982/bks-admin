@@ -21,6 +21,7 @@ from .api_members import today
 from .auth import require
 from .deps import get_db
 from .groups import all_groups, of, vip_id
+from .numbers import number_of
 from .pay import words
 from .reports import dues, paid_dates
 from .services import audit
@@ -87,7 +88,7 @@ def everything(user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
           ([x.member_number, *(getattr(x, c) for c in COLUMNS), *((x.extra or {}).get(e) for e in EXTRA), x.status, ", ".join(group[g] for g in of(x.vip, x.groups, vip) if g in group), x.celebrate, x.no_wishes, paid.get(x.id), owed.get(x.member_number, Decimal(0))]
            for x in s.scalars(select(M).order_by(M.member_number).execution_options(yield_per=500))))
     names = ["relation", "name", "date_of_birth", "cpr", "mobile", "whatsapp", "email", "blood_group", "education", "profession", "designation", "company_name", "school", "interests", "in_bahrain", "working", "active"]
-    sheet("Family", ["Member number", "Main member", *map(_title, names)], ([*who(x.member_id), *(getattr(x, c) for c in names)] for x in s.scalars(select(F).order_by(F.member_id, F.id).execution_options(yield_per=500))))
+    sheet("Family", ["Own number", "Main member number", "Main member", *map(_title, names)], ([number_of(who(x.member_id)[0], x.digit), *who(x.member_id), *(getattr(x, c) for c in names)] for x in s.scalars(select(F).order_by(F.member_id, F.id).execution_options(yield_per=500))))
     sheet("Subscriptions", ["Member number", "Main member", "Subscription", "For", "Next month starts", "Stopped on"],
           ([*who(i), t, p or "Member", n, e] for i, t, p, n, e in s.execute(select(m.MemberSubscription.member_id, m.SubscriptionType.name, m.MemberSubscription.person, m.MemberSubscription.next_start, m.MemberSubscription.ended_on)
                                                                            .join(m.SubscriptionType, m.SubscriptionType.id == m.MemberSubscription.type_id).order_by(m.MemberSubscription.member_id))))

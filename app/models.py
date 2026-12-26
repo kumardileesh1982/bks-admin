@@ -438,6 +438,7 @@ class FamilyMember(Base):
     relation: Mapped[str] = mapped_column(String(10))  # spouse or child
     name: Mapped[str] = mapped_column(String(200))
     date_of_birth: Mapped[date | None] = mapped_column(Date)
+    digit: Mapped[int | None] = mapped_column(Integer)  # the last digit of the membership number: 1 spouse, 2 to 9 children. See numbers.py
     exception_reason: Mapped[str | None] = mapped_column(String(300))  # child aged 18 or over
     code: Mapped[str] = mapped_column(String(40), unique=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -456,6 +457,16 @@ class FamilyMember(Base):
     working: Mapped[bool | None] = mapped_column(Boolean)  # spouse only
     interests: Mapped[str | None] = mapped_column(String(500))
     school: Mapped[str | None] = mapped_column(String(200))  # child only
+
+
+class FamilyLogin(Base):
+    """One-time login code for a spouse or child, in the BKS Elite app."""
+    __tablename__ = "family_logins"
+    family_id: Mapped[int] = mapped_column(ForeignKey("family_members.id"), primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires: Mapped[int] = mapped_column(Integer)  # unix seconds
+    sent_at: Mapped[int] = mapped_column(Integer)
+    tries: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class MemberLogin(Base):

@@ -18,6 +18,7 @@ from .api_members import get_member, today
 from .api_photos import data_url
 from .auth import require
 from .deps import get_db
+from .numbers import allocate, number_of, problem
 from .permissions import allowed
 from .security import _secret
 from .services import audit, outstanding, paid_up_to
@@ -111,9 +112,10 @@ class Person(Profile):
 
 @router.get("/members/{member_number}/family")
 def family(member_number: str, user: m.User = Depends(require("members.view")), s: Session = Depends(get_db)):
-    return [{"id": f.id, "relation": f.relation, "name": f.name, "date_of_birth": f.date_of_birth,
+    member = get_member(s, member_number)
+    return [{"id": f.id, "number": number_of(member.member_number, f.digit), "relation": f.relation, "name": f.name, "date_of_birth": f.date_of_birth,
              "exception_reason": f.exception_reason, "mobile": f.mobile, "blood_group": f.blood_group, "education": f.education, "ok": card_allowed(s, f)[0], "note": card_allowed(s, f)[1]}
-            for f in _family(s, get_member(s, member_number).id)]
+            for f in _family(s, member.id)]
 
 
 @router.post("/members/{member_number}/family", status_code=201)
@@ -126,9 +128,10 @@ def add(member_number: str, body: Person, user: m.User = Depends(require("member
     f = m.FamilyMember(member_id=member.id, relation=body.relation, name=body.name, date_of_birth=body.date_of_birth, code=new_code("F"), **answers(body.relation, body))
     s.add(f)
     s.flush()
-    audit(s, user.username, "member", member.id, "family_add", after={"name": body.name})
+    allocate(s, member.id)
+    audit(s, user.username, "member", member.id, "family_add", after={"name": body.name, "number": number_of(member.member_number, f.digit)})
     s.commit()
-    return {"id": f.id}
+    return {"id": f.id, "number": number_of(member.member_number, f.digit)}
 
 
 def _check_child(s: Session, dob: date | None):
@@ -160,8 +163,33 @@ def profile(family_id: int, user: m.User = Depends(require("members.view")), s: 
     out = {k: getattr(f, k) for k in ("id", "relation", "name", "date_of_birth", "exception_reason", *PROFILE)}
     if out["cpr"] and not allowed(user, "members.edit"):
         out["cpr"] = "•••" + out["cpr"][-3:]
-    return {**out, "card_ok": ok, "card_note": note, "member_number": member.member_number, "member_name": member.name, "status": member.status, "photo": data_url(s, member.id, f"f{f.id}"),
+    return {**out, "card_ok": ok, "card_note": note, "number": number_of(member.member_number, f.digit), "member_number": member.member_number, "member_name": member.name, "status": member.status, "photo": data_url(s, member.id, f"f{f.id}"),
             "subscriptions": subs, "can_take": types, "total_due": f"{sum((Decimal(x['due_now']) for x in subs), Decimal(0)):.3f}"}
+
+
+class Number(BaseModel):
+    number: str = Field(min_length=2, max_length=20)
+
+
+@router.put("/family/{family_id}/number")
+def set_number(family_id: int, body: Number, user: m.User = Depends(require("members.number")), s: Session = Depends(get_db)):
+    """Correct the number by hand. When a brother or sister has it, the two are exchanged."""
+    f = _one(s, family_id)
+    main, new = s.get(m.Member, f.member_id).member_number, body.number.strip()
+    if wrong := problem(main, f.relation, new):
+        raise HTTPException(422, wrong[0].upper() + wrong[1:])
+    if s.scalar(select(m.Member.id).where(m.Member.member_number == new)):
+        raise HTTPException(409, "Another main member has this number")
+    before, digit = f.digit, int(new[-1])
+    other = next((x for x in _family(s, f.member_id) if x.digit == digit and x.id != f.id), None)
+    f.digit = digit
+    if other:
+        other.digit = before
+    audit(s, user.username, "member", f.member_id, "family_number", before={"name": f.name, "number": number_of(main, before)}, after={"number": new, "exchanged_with": other.name if other else None})
+    s.commit()
+    allocate(s, f.member_id)
+    s.commit()
+    return {"number": new, "exchanged_with": other.name if other else None}
 
 
 class ProfileEdit(Profile):
@@ -224,9 +252,9 @@ def cards(c: str, t: str, s: Session = Depends(get_db)):
         raise HTTPException(404, "Cards not found")
     member = s.get(m.Member, row.member_id)
 
-    def one(name, relation, code):
-        return {"name": name, "relation": relation, "member_number": member.member_number,
+    def one(name, relation, code, digit=None):
+        return {"name": name, "relation": relation, "member_number": number_of(member.member_number, digit) or member.member_number,
                 "qr": segno.make_qr(code).svg_data_uri(scale=8)}
 
     return [one(member.name, "Member", row.code)] + [
-        one(f.name, f.relation.title(), f.code) for f in _family(s, member.id) if card_allowed(s, f)[0]]
+        one(f.name, f.relation.title(), f.code, f.digit) for f in _family(s, member.id) if card_allowed(s, f)[0]]

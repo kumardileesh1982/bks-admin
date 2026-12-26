@@ -143,7 +143,7 @@ def clear(body: Confirm, user: m.User = Depends(require("users.manage")), s: Ses
     s.execute(update(m.Payment).values(reverses_id=None))
     for table in (m.Message, m.Problem, m.OfferUse, m.PrivilegeCode, m.BillAllocation, m.Bill, m.Contract, m.Allocation, m.Payment, m.Settlement, m.Voucher, m.Approval, m.WaiverApproval, m.Waiver, m.PeriodLine, m.Period,
                   m.MemberSubscription, m.MemberStatusEvent,
-                  m.AccessOverride, m.FamilyOverride, m.MemberCard, m.Loan, m.LibraryReceipt, m.LibraryGuest, m.FamilyMember, m.MemberLogin, m.Photo, m.OldPayment):
+                  m.AccessOverride, m.FamilyOverride, m.MemberCard, m.Loan, m.LibraryReceipt, m.LibraryGuest, m.FamilyLogin, m.FamilyMember, m.MemberLogin, m.Photo, m.OldPayment):
         s.execute(delete(table))
     s.execute(delete(m.AccessLog).where(m.AccessLog.member_id.is_not(None)))
     s.execute(update(m.Book).values(issued=False))  # the loans are gone, so every book is back

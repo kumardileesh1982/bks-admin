@@ -18,6 +18,7 @@ from .api_members import today
 from .auth import require, require_any
 from .deps import get_db
 from .groups import all_groups, of, vip_id
+from .numbers import number_of
 from .services import apply_expired_holds, audit
 
 router = APIRouter()
@@ -53,7 +54,8 @@ def cards(who: Literal["member", "family", "staff"] = "member", printed: Literal
             find = or_(M.name.ilike(word), M.member_number.ilike(word))
         else:
             stmt = done(F.printed_on, select(M.id, F.name, M.member_number, M.vip, M.groups, F.printed_on, F.chip, F).join(M, M.id == F.member_id).where(M.status == "active", F.active).order_by(F.name))
-            find = or_(F.name.ilike(word), M.member_number.ilike(word), M.name.ilike(word))
+            t = q.strip()
+            find = or_(F.name.ilike(word), M.member_number.ilike(word), M.name.ilike(word), (M.member_number == t[:-1] + "0") & (F.digit == int(t[-1]))) if t.isascii() and t.isdigit() else or_(F.name.ilike(word), M.member_number.ilike(word), M.name.ilike(word))
         age = child_age(s)
         for r in s.execute(stmt.where(find) if q.strip() else stmt):
             mine = of(r.vip, r.groups, v)
@@ -63,7 +65,7 @@ def cards(who: Literal["member", "family", "staff"] = "member", printed: Literal
             if f is not None and f.relation == "child" and not f.exception_reason and (f.date_of_birth is None or too_old(f.date_of_birth, today(), age)):
                 continue
             out.append({"key": f"F{f.id}" if f else f"M{r.id}", "name": r.name, "line": ("Spouse" if f.relation == "spouse" else "Child") if f else ", ".join(names[g] for g in mine if g in names),
-                        "number": r.member_number, "photo": (r.id, f"f{f.id}" if f else "member") in pictures, "printed_on": r.printed_on, "chip": r.chip})
+                        "number": (number_of(r.member_number, f.digit) or r.member_number) if f else r.member_number, "photo": (r.id, f"f{f.id}" if f else "member") in pictures, "printed_on": r.printed_on, "chip": r.chip})
     return {"total": len(out), "most": MOST, "rows": out[:300], "style": _style(s), "colors": COLORS}
 
 
@@ -107,7 +109,7 @@ def data(body: Keys, user: m.User = Depends(CARDS), s: Session = Depends(get_db)
             code, chip, raw = x.code, x.chip, photo.data if photo else None
         else:
             line, mine, code, chip, raw, until = x.detail if x.kind == "staff" and x.detail else KINDS[x.kind], x.groups or [], x.code, x.chip, x.photo, x.end
-        out.append({"key": key, "name": x.name, "line": line, "number": member.member_number if member else None, "category": next((names[g] for g in mine if g in names), None),
+        out.append({"key": key, "name": x.name, "line": line, "number": (number_of(member.member_number, x.digit) if kind == "F" else None) or (member.member_number if member else None), "category": next((names[g] for g in mine if g in names), None),
                     "since": member.date_joined.year if kind == "M" and member.date_joined else None, "until": until, "blood": getattr(x, "blood_group", None),
                     "code": code, "chip": chip, "photo": pic(raw), "qr": segno.make_qr(code, error="m").svg_data_uri(scale=10, border=0)})
     audit(s, user.username, "system", 0, "cards_open", after={"cards": len(out)})
@@ -162,7 +164,7 @@ def set_chip(body: Chip, user: m.User = Depends(require_any("cards.print", "acce
 @router.get("/cards/numbers.xlsx")
 def numbers(user: m.User = Depends(require("access.manage")), s: Session = Depends(get_db)):
     """For entering people in the door devices by hand, when the gateway PC is not used."""
-    rows = [[p["id"], p["member_number"], p["name"], p["relation"].capitalize(), p["code"], p["chip"], min(p["verdict"].until, NO_END)] for p in everyone(s, today()) if p["verdict"].allowed and p["code"]]
+    rows = [[p["id"], p["number"] or p["member_number"], p["name"], p["relation"].capitalize(), p["code"], p["chip"], min(p["verdict"].until, NO_END)] for p in everyone(s, today()) if p["verdict"].allowed and p["code"]]
     rows += [[f"S{x.id}", "", x.name, KINDS[x.kind], x.code, x.chip, x.end or NO_END] for x in s.scalars(select(m.AccessPerson).where(m.AccessPerson.active, or_(m.AccessPerson.end.is_(None), m.AccessPerson.end >= today())).order_by(m.AccessPerson.name))]
     audit(s, user.username, "system", 0, "export_card_numbers", after={"rows": len(rows)})
     s.commit()

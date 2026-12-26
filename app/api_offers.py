@@ -19,6 +19,7 @@ from .api_members import today
 from .api_photos import data_url
 from .auth import require, require_any
 from .deps import get_db
+from .numbers import number_of
 from .reports import paid_dates
 from .services import audit
 
@@ -203,7 +204,7 @@ def running(s: Session, *where):
 
 def card_for(s: Session, member: m.Member, family: m.FamilyMember | None) -> dict:
     now, ok = int(time.time()), valid_person(s, member, family)
-    out = {"name": family.name if family else member.name, "relation": family.relation if family else "member", "member_number": member.member_number, "valid": ok,
+    out = {"name": family.name if family else member.name, "relation": family.relation if family else "member", "member_number": (number_of(member.member_number, family.digit) if family else None) or member.member_number, "valid": ok,
            "photo": data_url(s, member.id, f"f{family.id}" if family else "member"), "seconds": 60, "code": None, "qr": None, "offers": []}
     s.execute(delete(m.PrivilegeCode).where(m.PrivilegeCode.expires < now))
     if ok:

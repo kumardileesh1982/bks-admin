@@ -45,6 +45,8 @@ def search(q: str = "", _: m.User = Depends(require("members.view")), s: Session
     like = f"%{q}%"
     cond = [m.Member.member_number.like(q + "%"), m.Member.old_member_number.ilike(q + "%"), m.Member.name.ilike(like)]
     digits = "".join(c for c in q if c.isdigit())
+    if q.isdigit() and q[-1] != "0":  # the number of a spouse or child finds the main member
+        cond.append((m.Member.member_number == q[:-1] + "0") & m.Member.id.in_(select(m.FamilyMember.member_id).where(m.FamilyMember.active, m.FamilyMember.digit == int(q[-1]))))
     if len(digits) >= 4:
         cond.append(m.Member.mobile.like(f"%{digits}%"))
     rows = s.scalars(select(m.Member).where(or_(*cond)).order_by(m.Member.name).limit(20))

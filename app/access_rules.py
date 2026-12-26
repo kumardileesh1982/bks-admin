@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from . import models as m
 from .groups import of, vip_id
+from .numbers import number_of
 from .reports import paid_dates
 
 CHILD_AGE = 25
@@ -141,10 +142,10 @@ def everyone(s: Session, today: date, member_id: int | None = None, only: list[i
         v = member_verdict(r.status, manual.get(r.id), paid.get(r.id), grace, today)
         base = {"member_id": r.id, "member_number": r.member_number, "status": r.status, "mobile": r.mobile, "paid_up_to": paid.get(r.id), "vip": r.vip, "groups": of(r.vip, r.groups, vip_)}
         plates = plates_of(r.extra)
-        out.append({**base, "id": f"M{r.id}", "family_id": None, "name": r.name, "relation": "member", "code": cards.get(r.id, (None, None))[0], "chip": cards.get(r.id, (None, None))[1],
+        out.append({**base, "id": f"M{r.id}", "family_id": None, "name": r.name, "relation": "member", "number": r.member_number, "code": cards.get(r.id, (None, None))[0], "chip": cards.get(r.id, (None, None))[1],
                     "plates": plates, "verdict": v, "manual": manual.get(r.id)})
         for f in family.get(r.id, []):
-            out.append({**base, "id": f"F{f.id}", "family_id": f.id, "name": f.name, "relation": f.relation, "code": f.code, "chip": f.chip, "plates": [],
+            out.append({**base, "id": f"F{f.id}", "family_id": f.id, "name": f.name, "relation": f.relation, "number": number_of(r.member_number, f.digit), "code": f.code, "chip": f.chip, "plates": [],
                         "verdict": family_verdict(f, fam_manual.get(f.id), r.status, v, today, age), "manual": fam_manual.get(f.id)})
     return out
 

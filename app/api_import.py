@@ -22,6 +22,7 @@ from .api_members import today
 from .auth import require
 from .deps import get_db
 from .importer import _txt, blood_group, cpr, filled, headings, normalize_phone, parse_date
+from .numbers import allocate, fits, number_of, problem
 from .pay import METHODS
 from .jobs import start
 from .reports import paid_dates
@@ -41,7 +42,7 @@ MEMBER |= {f"spouse_{k}": f"Spouse, {v}" for k, v in PERSON.items()} | {f"child{
 MEMBER |= {"spouse": "Spouse, name only (old text)", "children": "All children in one cell (names with commas)"}
 FAMILY = {"member_number": "Main member number", "old_member_number": "Main member, old number", "member_cpr": "Main member, CPR", "relation": "Relation (spouse, wife, son, daughter)", "name": "Name", "dob": "Date of birth",
           "cpr": "CPR number", "mobile": "Mobile", "whatsapp": "WhatsApp", "email": "Email", "blood": "Blood group", "education": "Highest education", "profession": "Profession", "designation": "Designation",
-          "company_name": "Company", "school": "School", "interests": "Areas of interest"}
+          "company_name": "Company", "school": "School", "interests": "Areas of interest", "family_number": "Own membership number of the spouse or child"}
 PAYMENTS = {"member_number": "Member number", "old_member_number": "Old member number", "member_cpr": "Member CPR", "number": "Invoice or receipt number", "invoice_date": "Invoice date", "paid_on": "Payment date",
             "amount": "Amount", "method": "Payment method", "about": "Details", "paid_till": "Paid up to"}
 RECEIPTS = {"number": "Receipt number", "paid_on": "Receipt date", "name": "Received from", "member_number": "Member number", "ledger": "Ledger", "about": "On account of", "amount": "Amount",
@@ -61,7 +62,7 @@ GUESS = {"members": {"member number": "member_number", "membership number": "mem
                      "spouse name": "spouse_name", "wife name": "spouse_name", "spouse": "spouse_name", "spouse dob": "spouse_dob", "spouse date of birth": "spouse_dob", "spouse cpr": "spouse_cpr", "spouse mobile": "spouse_mobile",
                      "children": "children", "highest education": "education", "district": "kerala_district", "phone number": "mobile", "whatsapp number": "whatsapp", "vehicle numbers": "vehicles"},
          "family": {"member number": "member_number", "main member": "member_number", "membership number": "member_number", "parent": "member_number", "relationship": "relation", "relation type": "relation", "date of birth": "dob", "birthday": "dob", "cpr no.": "cpr",
-                    "cpr no": "cpr", "blood group": "blood", "company": "company_name", "family member": "name", "family name": "name", "school name": "school"},
+                    "cpr no": "cpr", "blood group": "blood", "company": "company_name", "own number": "family_number", "family number": "family_number", "associate number": "family_number", "associate membership number": "family_number", "family member": "name", "family name": "name", "school name": "school"},
          "payments": {"member number": "member_number", "membership number": "member_number", "invoice number": "number", "receipt number": "number", "number": "number", "invoice/bill date": "invoice_date", "invoice date": "invoice_date", "payment date": "paid_on",
                       "date": "paid_on", "total": "amount", "amount total": "amount", "total signed": "amount", "journal": "method", "payment method": "method", "last membership date": "paid_till", "paid till": "paid_till", "description": "about", "reference": "about"},
          "receipts": {"number": "number", "date": "paid_on", "payment date": "paid_on", "customer": "name", "partner": "name", "payer": "name", "description": "about", "total": "amount", "journal": "method", "vat": "vat"},
@@ -160,6 +161,8 @@ class Work:
             self.people.setdefault(f.member_id, []).append(f)
         self.paid = set(s.scalars(select(m.Payment.member_id).where(m.Payment.kind == "subscription", m.Payment.member_id.is_not(None)))) | set(s.scalars(select(m.Waiver.member_id)))
         self.moved, self.counted = set(), set()
+        self.given: dict[int, m.FamilyMember] = {}
+        self.odd: list[tuple[int, str]] = []  # main numbers that do not end with 0
         self.age, self.till, self.now_paid = child_age(s), {}, paid_dates(s)
 
     def note(self, who: str, field: str, old, new):
@@ -213,6 +216,7 @@ class Work:
         if relation == "spouse" and values["company_name"] and (found is None or found.working is None):
             values["working"] = True
         if found:
+            self.number(member, found, v.get("family_number"), row)
             if self.mode != "add" and self.put(found, f"{found.name} ({member.member_number})", values, row):
                 self.updated += 1
             return
@@ -224,11 +228,32 @@ class Work:
         f = m.FamilyMember(member_id=member.id, relation=relation, name=name[:200], code=new_code("F"), active=True)
         self.s.add(f)
         mine.append(f)
+        self.number(member, f, v.get("family_number"), row)
         self.family += 1
         self.note(f"{member.member_number} {member.name}", "Spouse" if relation == "spouse" else "Child", "", name)
         n = len(self.changes)
         self.put(f, name, values, row)
         del self.changes[n:]  # one line is enough for a new person
+
+    def number(self, member: m.Member, f: m.FamilyMember, number: str | None, row: int):
+        """The own number from the file. Without it, finish() gives the next one."""
+        if not number or number_of(member.member_number, f.digit) == number or f.digit and self.mode == "add":
+            return
+        wrong = problem(member.member_number, f.relation, number) or ("another main member has this number" if number in self.by_number else None)
+        digit = int(number[-1]) if not wrong else 0
+        holder = next((x for x in self.people.get(member.id, []) if digit and x is not f and x.digit == digit), None)
+        if holder is not None and id(holder) in self.given:
+            wrong = f"{number} is written for two people"
+        if wrong:
+            self.wrong(row, f"{f.name}: {wrong}")
+            return
+        if holder is not None:
+            holder.digit = None  # gets another one at the end
+        if f.id:
+            self.note(f"{f.name} ({member.member_number})", "Own number", number_of(member.member_number, f.digit), number)
+            self.updated += 1
+        f.digit = digit
+        self.given[id(f)] = f
 
     def paid_till(self, member: m.Member, day: date | None, row: int):
         """Kept until finish(), so all members are changed in a few steps."""
@@ -247,6 +272,11 @@ class Work:
         self.updated += len(self.moved - self.counted)  # members where only the paid-up-to date is new
         if self.till:
             set_paid_till(self.s, self.till, self.user.username)
+        self.s.flush()
+        allocate(self.s)
+        if self.odd:
+            row, number = self.odd[0]
+            self.wrong(row, f"{number}: the number is saved, but it does not end with 0, so the family cannot get numbers" + (f". The same for {len(self.odd) - 1} more" if len(self.odd) > 1 else ""))
 
 
 def _members(w: Work, rows: list[tuple[int, dict]]):
@@ -298,6 +328,8 @@ def _members(w: Work, rows: list[tuple[int, dict]]):
             w.s.add(x)
             w.by_number[number] = x
             w.created += 1
+            if number.isdigit() and not fits(number):
+                w.odd.append((i, number))
             w.note(f"{number} {x.name}", "New member", "", x.name)
         n = len(w.changes)
         if new or w.mode != "add":

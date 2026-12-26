@@ -86,3 +86,8 @@ Import > **Start fresh, keep the members** clears test payments, settings, event
 - **Desks for each login** (`users.desks`, ticked in Staff logins): whole desks, or only some items. Checked on the server for the payment, the lists, the receipts and the settling. Logins without a choice keep every desk.
 - Photos: the member's photo is at the top of the member page. The separate associate photo is gone; spouse and children have their own. File names for bulk photos: `10245.jpg`, `10245_spouse.jpg`, `10245_ChildName.jpg`, `10245_family.jpg`.
 - **Chip numbers** (`chip` on member cards, family members and access people): for contactless cards. The gateway gives the doors the QR number and the chip number. Download the gateway program again if an older one is already in use.
+
+## Update 14
+- **Family numbers** (`app/numbers.py`): a main member's number ends with 0, the spouse has 1, the children 2 to 9, the oldest first. Only the digit is saved (`family_members.digit`), so the numbers follow the main number. Missing ones are given at every start, after an import and when someone is added. A number that was given stays, because it is on the printed card. The Family sheet of the upload format has a column for own numbers.
+- **BKS Elite**: the Card page has the membership card and the privilege card. The main member swipes through the family. A spouse or child signs in with the own email (`family_logins`) and sees only the own cards, subscriptions, notices and events; never dues, receipts or the rest of the family.
+- An email shared with the main member opens the main member's app. An email shared by two family members opens nothing.
