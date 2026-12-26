@@ -15,7 +15,7 @@ from .permissions import allowed
 from .services import add_subscription, audit, set_member_status
 
 router = APIRouter()
-NEED = {"voucher": "vouchers.approve", "member": "members.approve", "payment": "payments.approve"}  # payment: sent from the BKS Elite app
+NEED = {"voucher": "vouchers.approve", "member": "members.approve", "payment": "payments.approve", "request": "members.requests"}  # payment and request: sent from the BKS Elite app
 SETTING = {"voucher": "approve_vouchers", "member": "approve_members"}
 
 
@@ -89,15 +89,18 @@ def count(user: m.User = Depends(current_user), s: Session = Depends(get_db)):
 
 
 @router.get("/approvals")
-def listing(kind: Literal["voucher", "member", "payment"], status: Literal["pending", "approved", "refused"] = "pending", user: m.User = Depends(current_user), s: Session = Depends(get_db)):
+def listing(kind: Literal["voucher", "member", "payment", "request"], status: Literal["pending", "approved", "refused"] = "pending", user: m.User = Depends(current_user), s: Session = Depends(get_db)):
     if user.must_change_password:
         raise HTTPException(403, "Change your password first")
     every, who, out = allowed(user, NEED[kind]), names(s), []
     q = select(m.Approval).where(m.Approval.kind == kind, m.Approval.status == status).order_by(m.Approval.id.desc()).limit(200)
     for a in s.scalars(q if every else q.where(m.Approval.asked_by == user.username)):
         row = state(a, who, user)
-        if kind == "payment":
-            from .api_online_pay import row_of
+        if kind in ("payment", "request"):
+            if kind == "payment":
+                from .api_online_pay import row_of
+            else:
+                from .api_my_details import row_of
             more = row_of(s, a)
             if more is None:
                 continue
@@ -146,13 +149,16 @@ def decide(approval_id: int, action: Literal["approve", "refuse"], body: Decisio
     if action == "refuse" and len(body.note.strip()) < 3:
         raise HTTPException(422, "Write why it is refused")
     a.status, a.decided_by, a.decided_on, a.note = "approved" if action == "approve" else "refused", user.username, today(), body.note.strip() or None
-    member = payment = None
+    member = payment = given = None
     if a.kind == "payment":
         from .api_online_pay import accept, clean
         if action == "approve":
             payment = accept(s, a, user, body.force)
         audit(s, user.username, "payment_claim", a.ref_id, a.status, after={"receipt": payment.receipt_no if payment else None, "note": a.note})
         clean(s)
+    elif a.kind == "request":
+        from .api_my_details import decide as answer
+        given = answer(s, a, user, action == "approve")
     elif a.kind == "voucher":
         v = s.get(m.Voucher, a.ref_id)
         if v is None or v.cancelled:
@@ -176,7 +182,7 @@ def decide(approval_id: int, action: Literal["approve", "refuse"], body: Decisio
         number = payment.receipt_no
         after_payment(s, payment, request, tasks, user.username)
         return {"status": a.status, "receipt_no": number}
-    return {"status": a.status}
+    return {"status": a.status, "number": given}
 
 
 def join(s: Session, member: m.Member, data: dict, who: str):

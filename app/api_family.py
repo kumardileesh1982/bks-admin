@@ -57,6 +57,7 @@ def _family(s: Session, member_id: int):
                      .order_by(m.FamilyMember.relation.desc(), m.FamilyMember.id)).all()
 
 
+CPR_FIXED = "The CPR number cannot be changed. If it was typed wrong, only the full admin can correct it."
 PROFILE = ["cpr", "mobile", "whatsapp", "email", "blood_group", "education", "profession", "designation", "company_name", "in_bahrain", "working", "interests", "school"]
 
 
@@ -125,13 +126,19 @@ def add(member_number: str, body: Person, user: m.User = Depends(require("member
         raise HTTPException(409, "A spouse is already added")
     if body.relation == "child":
         _check_child(s, body.date_of_birth)
+    f = add_person(s, member, body, user.username)
+    s.commit()
+    return {"id": f.id, "number": number_of(member.member_number, f.digit)}
+
+
+def add_person(s: Session, member: m.Member, body: Person, who: str) -> m.FamilyMember:
+    """A new spouse or child gets the card code and the membership number here."""
     f = m.FamilyMember(member_id=member.id, relation=body.relation, name=body.name, date_of_birth=body.date_of_birth, code=new_code("F"), **answers(body.relation, body))
     s.add(f)
     s.flush()
     allocate(s, member.id)
-    audit(s, user.username, "member", member.id, "family_add", after={"name": body.name, "number": number_of(member.member_number, f.digit)})
-    s.commit()
-    return {"id": f.id, "number": number_of(member.member_number, f.digit)}
+    audit(s, who, "member", member.id, "family_add", after={"name": body.name, "number": number_of(member.member_number, f.digit)})
+    return f
 
 
 def _check_child(s: Session, dob: date | None):
@@ -202,8 +209,12 @@ def edit(family_id: int, body: ProfileEdit, user: m.User = Depends(require("memb
     f = _one(s, family_id)
     if f.relation == "child" and not f.exception_reason and body.date_of_birth != f.date_of_birth:
         _check_child(s, body.date_of_birth)
-    before, after = {}, {}
-    for k, v in {"name": body.name, "date_of_birth": body.date_of_birth, **answers(f.relation, body)}.items():
+    before, after, told = {}, {}, answers(f.relation, body)
+    if f.cpr and not allowed(user, "*"):  # a saved CPR stays, also for someone who left Bahrain
+        if body.cpr and body.cpr != f.cpr:
+            raise HTTPException(403, CPR_FIXED)
+        told["cpr"] = f.cpr
+    for k, v in {"name": body.name, "date_of_birth": body.date_of_birth, **told}.items():
         if getattr(f, k) != v:
             before[k], after[k] = (str(x) if x is not None else None for x in (getattr(f, k), v))
             setattr(f, k, v)

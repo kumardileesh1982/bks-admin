@@ -43,7 +43,7 @@ const google = e => `https://calendar.google.com/calendar/render?action=TEMPLATE
 const notice = n => `<section class="box">${n.picture ? `<img class="poster" src="${esc(n.picture)}" alt="" loading="lazy">` : ''}<b>${esc(n.title)}</b>${n.body ? `<p class="pre">${esc(n.body)}</p>` : ''}</section>`;
 const ap = t => { if (!t) return ''; const [h, m] = t.split(':'); return `${h % 12 || 12}:${m} ${h >= 12 ? 'PM' : 'AM'}`; };
 const event = e => `<section class="box">${e.brochure ? `<a href="${e.brochure}" target="_blank" rel="noopener"><img class="poster" src="${e.brochure}" alt="Brochure of ${esc(e.name)}" loading="lazy"></a>` : ''}<b>${esc(e.name)}</b><p class="mu">${day(e.day)}${e.end_day && e.end_day !== e.day ? `, starts at ${ap(e.starts)}, to ${day(e.end_day)}, ${ap(e.ends)}` : e.starts ? `<br>Starts at ${ap(e.starts)}, ends at ${ap(e.ends)}` : ''}${e.venue ? ' · ' + esc(e.venue) : ''}${e.entry ? `<br>Entry: ${esc(e.entry.toLowerCase())}` : ''}${e.note ? '<br>' + esc(e.note) : ''}</p><p>${e.register ? `<a class="btn p" href="${esc(e.register)}">Register</a> ` : ''}<a class="btn" href="${e.calendar}">Save to calendar</a> <a class="btn" target="_blank" rel="noopener" href="${esc(google(e))}">Google calendar</a></p></section>`;
-const links = () => `<div class="links"><button data-t="books">Library books</button>${R.wifi ? '<button data-t="wifi">Wi-Fi Access</button>' : ''}</div>`;
+const links = () => `<button class="p w" data-t="details" style="margin:8px 0 2px">${R.family ? 'My details' : 'My details and family'}</button><div class="links"><button data-t="books">Library books</button>${R.wifi ? '<button data-t="wifi">Wi-Fi Access</button>' : ''}</div>`;
 const colours = () => `<h2>Colour of the app</h2><section class="box">${themeButtons()}</section>`;  // theme.js
 const PAGE = {
   home: () => {
@@ -62,7 +62,7 @@ const PAGE = {
       ${R.problems.map(p => `<div class="row" style="display:block"><span class="mu">${day(p.day)}</span><br>${esc(p.text)}<br>${p.answer ? `<b>Office:</b> ${esc(p.answer)}` : '<span class="mu">Waiting for the office</span>'}</div>`).join('')}</section>
     <h2>Receipts</h2><section class="box">${R.receipts.map(x => `<div class="row"><span><a href="${esc(x.url)}">${esc(x.no)}</a><br><span class="mu">${day(x.date)}${x.about ? ' · ' + esc(x.about) : ''}</span></span><span>BD ${x.amount}</span></div>`).join('') || 'No receipts yet'}</section>${R.receipts_from > '2020' ? `<p class="mu">Receipts from ${day(R.receipts_from)}. For older ones, please ask the office.</p>` : ''}`,
   events: () => `<h1>Events</h1>${R.events.map(event).join('') || '<section class="box">No public events now.</section>'}`,
-  more: () => (R.family ? `<h1>More</h1>${links()}<section class="box"><div class="row"><span>Name</span><b>${esc(R.name)}</b></div><div class="row"><span>Membership No</span><b>${esc(R.member_number)}</b></div><div class="row"><span>Main member</span><b>${esc(R.main_member)}</b></div><p class="mu">Dues and receipts are shown to the main member. To change your details, please contact the BKS office.</p></section><section class="box"><b>BKS office</b><p><a href="tel:+97317251878">17 251 878</a><br><a href="mailto:bksamajam@gmail.com">bksamajam@gmail.com</a></p></section>${colours()}${install()}<button id="o" class="w">Sign out</button>` : `<h1>More</h1>${links()}<section class="box"><div class="row"><span>Name</span><b>${esc(R.name)}</b></div><div class="row"><span>Membership No</span><b>${esc(R.member_number)}</b></div>${R.people.length > 1 ? `${R.people.slice(1).map(p => `<div class="row"><span>${esc(p.name)}${p.email ? '' : '<br><span class="mu">No email yet, so cannot sign in</span>'}</span><b>${esc(p.number || '-')}</b></div>`).join('')}<p class="mu">Your spouse and children can sign in on their own phone with their own email. Give the email to the BKS office.</p>` : ''}<p class="mu">To change your details, please contact the BKS office.</p></section>
+  more: () => (R.family ? `<h1>More</h1>${links()}<section class="box"><div class="row"><span>Name</span><b>${esc(R.name)}</b></div><div class="row"><span>Membership No</span><b>${esc(R.member_number)}</b></div><div class="row"><span>Main member</span><b>${esc(R.main_member)}</b></div><p class="mu">Dues and receipts are shown to the main member.</p></section><section class="box"><b>BKS office</b><p><a href="tel:+97317251878">17 251 878</a><br><a href="mailto:bksamajam@gmail.com">bksamajam@gmail.com</a></p></section>${colours()}${install()}<button id="o" class="w">Sign out</button>` : `<h1>More</h1>${links()}<section class="box"><div class="row"><span>Name</span><b>${esc(R.name)}</b></div><div class="row"><span>Membership No</span><b>${esc(R.member_number)}</b></div>${R.people.length > 1 ? `${R.people.slice(1).map(p => `<div class="row"><span>${esc(p.name)}${p.email ? '' : '<br><span class="mu">No email yet, so cannot sign in</span>'}</span><b>${esc(p.number || '-')}</b></div>`).join('')}<p class="mu">Your spouse and children can sign in on their own phone with their own email. Write the email in My details and family.</p>` : ''}</section>
     <h2>Birthday and wedding wishes</h2><section class="box"><p class="mu">BKS may show your name and photo on the hall screens on your birthday and wedding day, and send you wishes.</p><form id="wf_"><label for="w1">Celebrate my birthday on</label><div style="display:flex;gap:8px"><select id="w1" style="flex:1"><option value="">My date of birth${R.wishes.date_of_birth ? ` (${Number(R.wishes.date_of_birth.slice(8))} ${MONTHS[Number(R.wishes.date_of_birth.slice(5, 7)) - 1]})` : ''}</option>${Array.from({length: 31}, (_, i) => `<option ${Number((R.wishes.celebrate || '').slice(3)) === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select><select id="w2" aria-label="Month" style="flex:1"><option value="">Month</option>${MONTHS.map((n, i) => `<option value="${i + 1}" ${Number((R.wishes.celebrate || '').slice(0, 2)) === i + 1 ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
       <label for="w3">Wedding date</label><input id="w3" type="date" value="${R.wishes.date_of_wedding || ''}"><label style="display:flex;gap:10px;align-items:center;margin-top:14px"><input id="w4" type="checkbox" style="width:22px;height:22px;flex:none" ${R.wishes.no_wishes ? 'checked' : ''}>I do not want wishes</label><button class="p w" style="margin-top:14px">Save</button><p id="w5" role="status"></p></form></section>
     <section class="box"><b>BKS office</b><p><a href="tel:+97317251878">17 251 878</a><br><a href="mailto:bksamajam@gmail.com">bksamajam@gmail.com</a></p></section>${colours()}${install()}<button id="o" class="w">Sign out</button>`),
@@ -117,15 +117,18 @@ async function cards() {
 function open(name) {
   tab = name; clearInterval(timer);
   nav.hidden = false;
-  nav.innerHTML = TABS.filter(x => !(R.family && x[0] === 'dues')).map(([k, n, icon]) => `<button data-t="${k}" ${k === ({pay: 'dues', books: 'more', wifi: 'more'}[tab] || tab) ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>${n}</button>`).join('');
+  nav.innerHTML = TABS.filter(x => !(R.family && x[0] === 'dues')).map(([k, n, icon]) => `<button data-t="${k}" ${k === ({pay: 'dues', books: 'more', wifi: 'more', details: 'more', person: 'more', newperson: 'more'}[tab] || tab) ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>${n}</button>`).join('');
   box.innerHTML = PAGE[tab]();
   scrollTo(0, 0);
   installer();
-  document.querySelectorAll('[data-t]').forEach(b => { b.onclick = () => { if (Date.now() - loaded > 60000 && b.dataset.t !== 'pay') load(b.dataset.t); else open(b.dataset.t); }; });
+  document.querySelectorAll('[data-t]').forEach(b => { b.onclick = () => { if (Date.now() - loaded > 60000 && !['pay', 'details'].includes(b.dataset.t)) load(b.dataset.t); else open(b.dataset.t); }; });
   if (tab === 'card') cards();
   if (tab === 'wifi') wifiPage();  // me-wifi.js
   if (tab === 'books') booksPage();  // me-books.js
   if (tab === 'pay') payPage();  // me-pay.js
+  if (tab === 'details') detailsPage();  // me-details.js
+  if (tab === 'person') wirePerson();
+  if (tab === 'newperson') newPersonPage();
   if (tab === 'dues') wirePayPart();
   if (tab === 'more') wireThemes(box);
   if (tab === 'more') $('o').onclick = () => { put(null); login(); };
@@ -159,7 +162,7 @@ async function load(name = tab) {
 document.onvisibilitychange = () => {
   if (document.hidden || !R) return;
   if (tab === 'card') cards();  // never show an old number
-  else if (Date.now() - loaded > 300000 && !$('pt')?.value && !['pay', 'books', 'wifi'].includes(tab)) load();
+  else if (Date.now() - loaded > 300000 && !$('pt')?.value && !['pay', 'books', 'wifi', 'details', 'person', 'newperson'].includes(tab)) load();
 };
 token = get();
 if (token) load(); else login();

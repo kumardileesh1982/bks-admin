@@ -85,10 +85,10 @@ async function payPage() {
   }
   if (now) third(now); else first();
 }
-async function shrink(file) {
-  if (!file) throw new Error('Choose the screenshot first');
+async function shrink(file, max = 1500) {
+  if (!file) throw new Error('Choose the picture first');
   const pic = await createImageBitmap(file).catch(() => { throw new Error('This file is not a picture'); });
-  const scale = Math.min(1, 1500 / Math.max(pic.width, pic.height)), c = Object.assign(document.createElement('canvas'), {width: Math.round(pic.width * scale), height: Math.round(pic.height * scale)}), pen = c.getContext('2d');
+  const scale = Math.min(1, max / Math.max(pic.width, pic.height)), c = Object.assign(document.createElement('canvas'), {width: Math.round(pic.width * scale), height: Math.round(pic.height * scale)}), pen = c.getContext('2d');
   pen.fillStyle = '#fff'; pen.fillRect(0, 0, c.width, c.height); pen.drawImage(pic, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.72).split(',')[1];
 }

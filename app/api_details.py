@@ -14,6 +14,7 @@ from .access_rules import plates_of
 from .api_lists import BASE, OPTIONAL, values as list_values
 from .api_members import get_member, today
 from .api_approvals import ask, join, needed as must_ask
+from .api_family import CPR_FIXED
 from .api_messages import after_join
 from .groups import all_groups, put, vip_id
 from .auth import require
@@ -112,6 +113,8 @@ def save(member_number: str, body: Details, user: m.User = Depends(require("memb
     if "name" in values and not values["name"]:
         raise HTTPException(422, "Name cannot be empty")
     _check_lengths(values)
+    if "cpr" in values and member.cpr and values["cpr"] != member.cpr and not allowed(user, "*"):
+        raise HTTPException(403, CPR_FIXED)
     if values.get("cpr") and values["cpr"] != member.cpr:
         _check_cpr(s, values["cpr"], member.id)
     if values.get("vehicles") and values["vehicles"] != (member.extra or {}).get("vehicles"):

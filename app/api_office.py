@@ -82,7 +82,7 @@ def save_settings(body: dict[str, str], user: m.User = Depends(require("users.ma
 
 # ---- dashboard -----------------------------------------------------------
 CARDS = {  # code: (title, permissions that may see it)
-    "approvals": ("Waiting for approval", ("vouchers.approve", "members.approve", "vouchers.create", "members.edit", "payments.approve")),
+    "approvals": ("Waiting for approval", ("vouchers.approve", "members.approve", "vouchers.create", "members.edit", "payments.approve", "members.requests")),
     "dues": ("Membership dues", ("payments.receive", "reports.view", "members.edit")),
     "badminton": ("Badminton dues", ("badminton.view", "payments.receive", "reports.view")),
     "members": ("Members", ("members.view",)),
@@ -141,7 +141,7 @@ def dashboard(user: m.User = Depends(current_user), s: Session = Depends(get_db)
                 card["rows"].insert(0, ["Waiting for approval", str(n["pending"])])
         elif code == "approvals":
             count = dict(s.execute(select(m.Approval.kind, func.count()).where(m.Approval.status == "pending").group_by(m.Approval.kind)).all())
-            see = [(k, t) for k, t, p in (("member", "New members", ("members.approve", "members.edit")), ("voucher", "Payment vouchers", ("vouchers.approve", "vouchers.create")), ("payment", "BenefitPay from the app", ("payments.approve",))) if any(allowed(user, x) for x in p)]
+            see = [(k, t) for k, t, p in (("member", "New members", ("members.approve", "members.edit")), ("voucher", "Payment vouchers", ("vouchers.approve", "vouchers.create")), ("payment", "BenefitPay from the app", ("payments.approve",)), ("request", "Requests from the app", ("members.requests",))) if any(allowed(user, x) for x in p)]
             card.update(big=str(sum(count.get(k, 0) for k, _ in see)), rows=[[t, str(count.get(k, 0))] for k, t in see] + [["For you to decide", str(waiting(s, user))]], link="#/approvals")
         elif code == "waivers":
             card.update(big=str(s.scalar(select(func.count()).select_from(m.Waiver).where(m.Waiver.status == "pending"))), link="#/waivers")

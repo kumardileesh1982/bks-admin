@@ -100,3 +100,8 @@ Import > **Start fresh, keep the members** clears test payments, settings, event
 - **Colours** (`app/static/theme.js`): six colours for the office pages and for BKS Elite. Each person chooses, saved on that phone or computer.
 - **Library in BKS Elite** (`/member-app/books`): members and family look for a book by name, number or author and see if it is available. Never who has it.
 - **BenefitPay in BKS Elite** (`app/api_online_pay.py`, table `payment_claims`): off until the IBAN is written in Settings. The member pays in BenefitPay and uploads the screenshot; it waits in Approvals (`payments.approve`). The receipt is made only when it is approved. BenefitPay has no public way to fill in its form from another app, so the amount, IBAN, name and note have Copy buttons. Automatic amounts need a BenefitPay merchant contract through a bank.
+
+## Update 17
+- **My details in BKS Elite** (`app/api_my_details.py`, `app/static/me-details.js`): members change their own details and those of the family. It is the same record as in the office, and every change is in the Activity log with `member-app`. A spouse or child changes only the own details.
+- **Requests** (table `member_requests`, page Approvals, permission `members.requests`): a new child or spouse and a new photo need approval. The membership number and the card are made only then.
+- The name, CPR and membership number cannot be changed in the app. In the office a saved CPR is locked too; only the full admin can correct a typing mistake.

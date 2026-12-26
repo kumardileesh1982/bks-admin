@@ -316,6 +316,18 @@ class PaymentClaim(Base):
     payment_id: Mapped[int | None] = mapped_column(ForeignKey("payments.id"))
 
 
+class MemberRequest(Base):
+    """Something the member asked for in the app that changes a card: a new child or spouse, or a new photo. See approvals, kind "request"."""
+    __tablename__ = "member_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), index=True)
+    family_id: Mapped[int | None] = mapped_column(ForeignKey("family_members.id"))  # the person of the photo, or the new person after the approval
+    what: Mapped[str] = mapped_column(String(10))  # family, photo
+    name: Mapped[str] = mapped_column(String(200))
+    data: Mapped[dict | None] = mapped_column(JSON)
+    picture: Mapped[bytes | None] = mapped_column(LargeBinary)  # only until it is decided
+
+
 class Event(Base):
     __tablename__ = "events"
     id: Mapped[int] = mapped_column(primary_key=True)

@@ -97,6 +97,7 @@ export async function personView(id) {
     <section class="card"><h2>Details</h2><fieldset id="pd" ${edit ? '' : 'disabled'}>${personFields(p.relation, p, L)}</fieldset>
       <div id="de"></div>${edit ? '<div class="lbar" style="margin:0"><button class="p" id="ds">Save details</button><button class="sp x" id="rm">Remove from family</button></div>' : ''}</section></div>`);
   const read = wirePerson(p.relation);
+  if (p.cpr && !can('users.manage')) $('cpr').readOnly = true;
   if (!edit) return;
   if ($('nu')) $('nu').onclick = () => { $('nuf').innerHTML = `<div class="lbar"><input id="nui" inputmode="numeric" maxlength="20" aria-label="Membership number" value="${esc(p.number || '')}" style="width:160px"><button class="p" id="nus">Save</button></div><p class="mu">The spouse ends with 1, the children with 2 to 9. If another child has this number, the two are exchanged. A printed card must then be printed again.</p><div id="nue"></div>`; $('nus').onclick = () => press($('nus'), 'nue', async () => { await put(`/family/${p.id}/number`, {number: val('nui')}); route(); }); };
   if ($('fl')) $('fl').onclick = () => press($('fl'), 'flo', async () => { const r = await post(`/family/${p.id}/login-code`); $('flo').innerHTML = `<p>Email ${esc(r.email)} · Code <b>${esc(r.code)}</b> (10 minutes)</p>`; });

@@ -374,11 +374,11 @@ async function detailsView(number) {
     const v = d[k] || '';
     const input = choices[k]
       ? `<select data-k="${k}"><option value=""></option>${[...new Set([...choices[k], v].filter(Boolean))].map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
-      : `<input data-k="${k}" type="${k.startsWith('date_') ? 'date' : 'text'}" value="${esc(v)}" ${typed[k] ? `list="dl_${k}"` : ''} ${k === 'member_number' && !can('members.number') ? 'readonly' : ''}>${typed[k] ? `<datalist id="dl_${k}">${typed[k].map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}${k === 'interests' ? `<div class="tabs" style="margin-top:6px">${L.interests.map(x => `<button type="button" class="chip" data-int="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}`;
+      : `<input data-k="${k}" type="${k.startsWith('date_') ? 'date' : 'text'}" value="${esc(v)}" ${typed[k] ? `list="dl_${k}"` : ''} ${k === 'member_number' && !can('members.number') || k === 'cpr' && v && !can('users.manage') ? 'readonly title="Only the full admin can correct this"' : ''}>${typed[k] ? `<datalist id="dl_${k}">${typed[k].map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}${k === 'interests' ? `<div class="tabs" style="margin-top:6px">${L.interests.map(x => `<button type="button" class="chip" data-int="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}`;
     return `<div class="f" ${k === 'interests' ? 'style="grid-column:1/-1"' : ''}><label>${esc(label(k))}${input}</label></div>`;
   };
   const back = number ? `#/member/${encodeURIComponent(number)}` : '#/members';
-  shell(`<div class="lib"><h1>${esc(d.name)}</h1><p class="mu">Member ${esc(number)}. <a href="${back}">Back to the member page</a>. Family, photos, status and subscriptions are changed there.</p>
+  shell(`<div class="lib"><h1>${esc(d.name)}</h1><p class="mu">Member ${esc(number)}. <a href="${back}">Back to the member page</a>. Family, photos, status and subscriptions are changed there. A saved CPR cannot be changed; only the full admin can correct a typing mistake.</p>
     <fieldset id="fs" ${edit ? '' : 'disabled'}>${Object.keys(tabs).map(t => `<section class="card"><h2>${t}</h2><div class="fil">${tabs[t].map(field).join('')}</div></section>`).join('')}</fieldset><div id="e"></div>
     ${edit ? '<button class="p go" id="save">Save all details</button>' : ''}</div>`);
   document.querySelectorAll('[data-int]').forEach(b => { b.onclick = () => { const x = document.querySelector('[data-k=interests]'), now = x.value.split(',').map(v => v.trim()).filter(Boolean); x.value = (now.includes(b.dataset.int) ? now.filter(v => v !== b.dataset.int) : [...now, b.dataset.int]).join(', '); }; });
