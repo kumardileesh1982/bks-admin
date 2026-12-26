@@ -80,3 +80,9 @@ Import > **Start fresh, keep the members** clears test payments, settings, event
 - **Membership cards** (`#/cards`): CR80 cards at 300 dpi for a Zebra or any card printer; print, PDF or picture, front and back.
 - Card QR codes are now always normal QR codes. Before, the short number became a Micro QR, which phones and most readers cannot read. The number inside is the same.
 - Colourful dashboard (`board.js`).
+
+## Update 13
+- Answers for a page that was left are dropped (`api` in `app.js`), so a slow page can no longer draw or show its error over the next one.
+- **Desks for each login** (`users.desks`, ticked in Staff logins): whole desks, or only some items. Checked on the server for the payment, the lists, the receipts and the settling. Logins without a choice keep every desk.
+- Photos: the member's photo is at the top of the member page. The separate associate photo is gone; spouse and children have their own. File names for bulk photos: `10245.jpg`, `10245_spouse.jpg`, `10245_ChildName.jpg`, `10245_family.jpg`.
+- **Chip numbers** (`chip` on member cards, family members and access people): for contactless cards. The gateway gives the doors the QR number and the chip number. Download the gateway program again if an older one is already in use.

@@ -76,9 +76,13 @@ a.tile:hover{transform:translateY(-3px);box-shadow:0 12px 26px color-mix(in srgb
 .seg{display:flex;gap:2px;height:10px}.seg span{border-radius:4px;min-width:4px}.s0{background:#fff}.s1{background:#FFD166}.s2{background:#ffffff80}
 .key{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:13px}.key i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px}
 .bars{display:flex;gap:6px;align-items:flex-end;height:82px;font-size:11px;text-align:center}.bars span{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:3px}.bars i{display:block;background:#fff;border-radius:4px 4px 0 0}
+/* member photo at the top */
+.face{width:112px;text-align:center}.face img,.face>div{width:112px;height:130px;border-radius:14px;object-fit:cover;display:block;margin-bottom:6px}.face>div{background:linear-gradient(140deg,#0F766E,#1D4ED8);color:#fff;font-size:52px;font-weight:700;line-height:130px}.face input{position:absolute;width:1px;height:1px;opacity:0}.face label:focus-within{outline:3px solid #E0A100;outline-offset:2px}
 /* categories and approvals */
 .gt{display:inline-block;color:#fff;border-radius:99px;padding:3px 11px;font-size:12px;font-weight:700}.gks{display:flex;flex-wrap:wrap;gap:12px}.gks label{display:flex;align-items:center;cursor:pointer}
 .gline{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.gline .gn{flex:1;min-width:150px}.gline .gc{width:auto}.gline .go_{flex-basis:100%}.gline .go_:empty{display:none}.gline input:not([type=checkbox]){width:auto}
 .apr{padding:14px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:4px}.apr:last-child{border:0}.cnt{display:inline-block;min-width:24px;text-align:center;background:var(--brand);color:#fff;border-radius:99px;font-size:13px;padding:2px 8px}.mg_{flex-basis:100%}
 /* membership cards */
 .cprev{display:flex;flex-wrap:wrap;gap:16px}.cprev canvas{width:min(340px,100%);height:auto;border-radius:12px;box-shadow:0 2px 12px #0003;background:#fff}
+.udd{padding:10px 0;border-bottom:1px solid var(--line)}.udi{display:flex;flex-wrap:wrap;gap:6px 18px;padding:8px 0 0 26px}
+.enr{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}.enr>span{flex:1;min-width:180px}.enr input{width:auto!important;flex:1;min-width:180px;max-width:300px}

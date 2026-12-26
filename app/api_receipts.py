@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from . import models as m
 from .api_members import today
 from .auth import require, require_any
+from .permissions import allowed, desk_items
 from .api_ledgers import check
 from .deps import get_db
 from .pay import Part, read, rows as pay_rows, words
@@ -85,9 +86,15 @@ def qr(no: str, t: str, request: Request, s: Session = Depends(get_db)):
     return Response(out.getvalue(), media_type="image/svg+xml")
 
 
+def may_open(user: m.User, p: m.Payment):
+    """A desk login opens only the receipts of its own desks."""
+    if p.kind == "desk" and desk_items(user, p.desk_id) is None or p.kind != "desk" and not any(allowed(user, x) for x in ("members.view", "billing.view", "payments.receive")):
+        raise HTTPException(403, "This receipt is not from one of your desks")
+
+
 @router.get("/receipts/{no}/link")
 def link(no: str, user: m.User = Depends(require_any("members.view", "desks.receive", "billing.view")), s: Session = Depends(get_db)):
-    _payment(s, no)
+    may_open(user, _payment(s, no))
     return {"url": f"/static/receipt.html#no={no}&t={token(no)}"}
 
 

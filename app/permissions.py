@@ -44,3 +44,17 @@ def perms_of(who) -> set[str]:
 def allowed(who, perm: str) -> bool:
     p = perms_of(who)
     return "*" in p or perm in p
+
+
+CUSTOM = "*"  # in the list of items: the desk may also write its own item
+
+
+def desk_items(user, desk_id: int) -> set[str] | None | bool:
+    """What a login may collect at a desk: True for everything, a set of items, or None when the desk is not for this person."""
+    own = getattr(user, "desks", None)
+    if own is None or "*" in perms_of(user):
+        return True
+    if str(desk_id) not in own:
+        return None
+    items = own[str(desk_id)]
+    return True if items is None else set(items)

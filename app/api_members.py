@@ -1,4 +1,5 @@
 """Member search, profile and payments for the staff screens."""
+import base64
 from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -51,8 +52,13 @@ def search(q: str = "", _: m.User = Depends(require("members.view")), s: Session
              "mobile": r.mobile, "status": r.status} for r in rows]
 
 
+def _photo(s: Session, member_id: int) -> str | None:
+    row = s.get(m.Photo, (member_id, "member"))
+    return "data:image/jpeg;base64," + base64.b64encode(row.data).decode() if row else None
+
+
 @router.get("/members/{member_number}")
-def profile(member_number: str, user: m.User = Depends(require("members.view")), s: Session = Depends(get_db)):
+def profile(member_number: str, photo: bool = False, user: m.User = Depends(require("members.view")), s: Session = Depends(get_db)):
     member = get_member(s, member_number)
     day = today()
     dues = outstanding(s, member, day)
@@ -64,7 +70,7 @@ def profile(member_number: str, user: m.User = Depends(require("members.view")),
                      "due_now": str(dues["by_subscription"][sub.key]), "unpaid_periods": rows, "family_id": sub.family_id, "ended_on": sub.ended_on})
     s.commit()  # periods that have started are saved
     return {"member_number": member.member_number, "old_member_number": member.old_member_number, "title": member.title,
-            "name": member.name, "status": member.status, "mobile": member.mobile, "email": member.email,
+            "photo": _photo(s, member.id) if photo else None, "name": member.name, "status": member.status, "mobile": member.mobile, "email": member.email,
             "company_name": member.company_name, "profession": member.profession, "designation": member.designation,
             "date_joined": member.date_joined, "cpr_masked": mask(member.cpr), "as_of": day,
             "total_due": str(dues["total"]), "subscriptions": subs}

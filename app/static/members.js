@@ -11,7 +11,7 @@ const CHOICES = {
   who: ['Member or associate', [['member', 'Members'], ['associate', 'Associate members (all)'], ['spouse', 'Associate: spouse'], ['child', 'Associate: children'], ['all', 'Everyone']]],
   status: ['Status', [['active', 'Active'], ['pending', 'Waiting for approval'], ['on_hold', 'On hold'], ['left', 'Left'], ['refused', 'Not approved']]],
   dues: ['Dues', [['clear', 'Paid up to date'], ['due', 'Dues pending'], ['three', '3 months or more']]],
-  has: ['Has', [['spouse', 'Spouse'], ['children', 'Children'], ['family', 'Any family member'], ['associate', 'Associate member'], ['vehicle', 'Vehicle'], ['photo', 'Photo']]],
+  has: ['Has', [['spouse', 'Spouse'], ['children', 'Children'], ['family', 'Any family member'], ['vehicle', 'Vehicle'], ['photo', 'Photo']]],
   missing: ['Missing', [['email', 'Email'], ['mobile', 'Mobile'], ['whatsapp', 'WhatsApp'], ['cpr', 'CPR'], ['date_of_birth', 'Date of birth'], ['photo', 'Photo'], ['card', 'QR card'], ['printed', 'Printed card'], ['membership', 'Membership subscription']]],
 };
 const RANGES = [['joined_from', 'Joined from', 'date'], ['joined_to', 'Joined to', 'date'], ['paid_from', 'Paid up to, from', 'date'], ['paid_to', 'Paid up to, to', 'date'], ['age_from', 'Age from', 'number'], ['age_to', 'Age to', 'number']];

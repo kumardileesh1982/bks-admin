@@ -1,6 +1,7 @@
 """Photos, kept in the database. The browser shrinks them to about 100 KB first."""
 import base64
 import binascii
+import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -35,7 +36,7 @@ class Upload(BaseModel):
 @router.put("/members/{member_number}/photos/{slot}")
 def save(member_number: str, slot: str, body: Upload, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
     member = get_member(s, member_number)
-    if slot not in ("member", "associate", "family"):
+    if slot not in ("member", "family"):
         f = slot[1:].isdigit() and slot[0] == "f" and s.get(m.FamilyMember, int(slot[1:]))
         if not f or f.member_id != member.id:
             raise HTTPException(422, "Unknown photo type")
@@ -57,7 +58,8 @@ class Names(BaseModel):
 
 @router.post("/photos/match")
 def match(body: Names, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
-    """Match file names to members: member number first, then CPR, then old number. _associate marks the associate."""
+    """Match file names to members: member number first, then CPR, then old number.
+    After the number: _spouse, _family, or the name of a spouse or child. _associate is the old word for the spouse."""
     rows = s.execute(select(m.Member.id, m.Member.member_number, m.Member.cpr, m.Member.old_member_number, m.Member.name)).all()
     have = set(s.execute(select(m.Photo.member_id, m.Photo.slot)).all())
     lookups = []
@@ -67,15 +69,24 @@ def match(body: Names, user: m.User = Depends(require("members.edit")), s: Sessi
             if getattr(r, field):
                 table.setdefault(getattr(r, field).strip().lower(), []).append(r)
         lookups.append(table)
+    people: dict[int, list] = {}
+    for f in s.scalars(select(m.FamilyMember).where(m.FamilyMember.active)):
+        people.setdefault(f.member_id, []).append(f)
+    plain = lambda text: re.sub(r"[^\w]+", "_", text.lower()).strip("_")
     out = []
     for name in body.names:
-        key = name.rsplit(".", 1)[0].strip().lower()
-        slot = "associate" if key.endswith("_associate") else "member"
-        key = key.removesuffix("_associate")
+        key, _, who = name.rsplit(".", 1)[0].strip().lower().partition("_")
+        slot = "family" if who == "family" else "member"
         found = next((t[key] for t in lookups if key in t), [])
         if len(found) == 1:
-            r = found[0]
-            out.append({"file": name, "member_number": r.member_number, "name": r.name, "slot": slot,
+            r, shown = found[0], found[0].name
+            if who and who != "family":
+                f = [x for x in people.get(r.id, []) if x.relation == "spouse"] if who in ("spouse", "associate") else [x for x in people.get(r.id, []) if plain(x.name) == plain(who)]
+                if len(f) != 1:
+                    out.append({"file": name, "problem": f"{r.name} has no spouse in the family list" if who in ("spouse", "associate") else f"{r.name} has no family member with this name"})
+                    continue
+                slot, shown = f"f{f[0].id}", f"{f[0].name} ({f[0].relation} of {r.name})"
+            out.append({"file": name, "member_number": r.member_number, "name": shown, "slot": slot,
                         "exists": (r.id, slot) in have})
         else:
             out.append({"file": name, "problem": "matches several members" if found else "no member found"})

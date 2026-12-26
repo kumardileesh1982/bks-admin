@@ -126,7 +126,7 @@ def everyone(s: Session, today: date, member_id: int | None = None, only: list[i
     paid = paid_dates(s, member_id)
     manual = {o.member_id: o for o in s.scalars(select(m.AccessOverride))}
     fam_manual = {o.family_id: o for o in s.scalars(select(m.FamilyOverride))}
-    cards = dict(s.execute(select(m.MemberCard.member_id, m.MemberCard.code)).all())
+    cards = {i: (code, chip) for i, code, chip in s.execute(select(m.MemberCard.member_id, m.MemberCard.code, m.MemberCard.chip))}
     q = select(m.Member.id, m.Member.member_number, m.Member.name, m.Member.status, m.Member.mobile, m.Member.extra, m.Member.vip, m.Member.groups).order_by(m.Member.name)
     fq = select(m.FamilyMember).where(m.FamilyMember.active)
     if member_id is not None:
@@ -141,10 +141,10 @@ def everyone(s: Session, today: date, member_id: int | None = None, only: list[i
         v = member_verdict(r.status, manual.get(r.id), paid.get(r.id), grace, today)
         base = {"member_id": r.id, "member_number": r.member_number, "status": r.status, "mobile": r.mobile, "paid_up_to": paid.get(r.id), "vip": r.vip, "groups": of(r.vip, r.groups, vip_)}
         plates = plates_of(r.extra)
-        out.append({**base, "id": f"M{r.id}", "family_id": None, "name": r.name, "relation": "member", "code": cards.get(r.id),
+        out.append({**base, "id": f"M{r.id}", "family_id": None, "name": r.name, "relation": "member", "code": cards.get(r.id, (None, None))[0], "chip": cards.get(r.id, (None, None))[1],
                     "plates": plates, "verdict": v, "manual": manual.get(r.id)})
         for f in family.get(r.id, []):
-            out.append({**base, "id": f"F{f.id}", "family_id": f.id, "name": f.name, "relation": f.relation, "code": f.code, "plates": [],
+            out.append({**base, "id": f"F{f.id}", "family_id": f.id, "name": f.name, "relation": f.relation, "code": f.code, "chip": f.chip, "plates": [],
                         "verdict": family_verdict(f, fam_manual.get(f.id), r.status, v, today, age), "manual": fam_manual.get(f.id)})
     return out
 
@@ -169,7 +169,7 @@ def gate_list(s: Session, today: date, mode: str = "members", event_id: int | No
         if mode in ("guests", "reg_members") or mode == "vip" and not p["vip"] or mode == "groups" and not chosen & set(p["groups"]):  # only until the event is over
             end = min(end, max(str(e.end_day) for q, e in passes.values() if q.member_id == p["member_id"]))
         if p["code"] and len(p["code"]) <= CARD_MAX:
-            people.append({"id": p["id"], "name": p["name"][:32], "card": p["code"], "begin": "2020-01-01", "end": end, "times": 0})
+            people.append({"id": p["id"], "name": p["name"][:32], "card": p["code"], "chip": p["chip"], "begin": "2020-01-01", "end": end, "times": 0})
         for plate in p["plates"]:
             if plate not in plates or plates[plate]["end"] < end:
                 plates[plate] = {"end": end, "who": f"{p['member_number']} {p['name']}"[:200], "member_id": p["member_id"]}
@@ -182,7 +182,7 @@ def gate_list(s: Session, today: date, mode: str = "members", event_id: int | No
         if x.end and x.end < today or person_stop(x, mode, groups or [], vip_):
             continue
         end = str(x.end or NO_END)
-        people.append({"id": f"S{x.id}", "name": x.name[:32], "card": x.code, "begin": str(x.start), "end": end, "times": 0})
+        people.append({"id": f"S{x.id}", "name": x.name[:32], "card": x.code, "chip": x.chip, "begin": str(x.start), "end": end, "times": 0})
         for plate in split_plates(x.plates) if x.start <= today else []:
             if plate not in plates or plates[plate]["end"] < end:
                 plates[plate] = {"end": end, "who": x.name[:200], "member_id": None}

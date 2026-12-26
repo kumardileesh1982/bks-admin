@@ -10,11 +10,12 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from . import models as m
-from .access_rules import CARD_MAX, person_verdict
+from .access_rules import CARD_MAX, NO_END, everyone
+from .api_access import chip_owner, excel
 from .api_family import card_allowed, child_age, new_code, too_old
 from .api_groups import KINDS
 from .api_members import today
-from .auth import require
+from .auth import require, require_any
 from .deps import get_db
 from .groups import all_groups, of, vip_id
 from .services import apply_expired_holds, audit
@@ -43,26 +44,26 @@ def cards(who: Literal["member", "family", "staff"] = "member", printed: Literal
         stmt = done(p.printed_on, select(p, p.photo.is_not(None)).where(p.active, or_(p.end.is_(None), p.end >= today())).order_by(p.name))
         for x, pic in s.execute(stmt.where(p.name.ilike(word)) if q.strip() else stmt):
             if group is None or group in (x.groups or []):
-                out.append({"key": f"S{x.id}", "name": x.name, "line": KINDS[x.kind], "number": "", "photo": pic, "printed_on": x.printed_on})
+                out.append({"key": f"S{x.id}", "name": x.name, "line": KINDS[x.kind], "number": "", "photo": pic, "printed_on": x.printed_on, "chip": x.chip})
     else:
         pictures = set(s.execute(select(m.Photo.member_id, m.Photo.slot)).all())
         M, F, C = m.Member, m.FamilyMember, m.MemberCard
         if who == "member":
-            stmt = done(C.printed_on, select(M.id, M.name, M.member_number, M.vip, M.groups, C.printed_on).outerjoin(C, C.member_id == M.id).where(M.status == "active").order_by(M.name))
+            stmt = done(C.printed_on, select(M.id, M.name, M.member_number, M.vip, M.groups, C.printed_on, C.chip).outerjoin(C, C.member_id == M.id).where(M.status == "active").order_by(M.name))
             find = or_(M.name.ilike(word), M.member_number.ilike(word))
         else:
-            stmt = done(F.printed_on, select(M.id, F.name, M.member_number, M.vip, M.groups, F.printed_on, F).join(M, M.id == F.member_id).where(M.status == "active", F.active).order_by(F.name))
+            stmt = done(F.printed_on, select(M.id, F.name, M.member_number, M.vip, M.groups, F.printed_on, F.chip, F).join(M, M.id == F.member_id).where(M.status == "active", F.active).order_by(F.name))
             find = or_(F.name.ilike(word), M.member_number.ilike(word), M.name.ilike(word))
         age = child_age(s)
         for r in s.execute(stmt.where(find) if q.strip() else stmt):
             mine = of(r.vip, r.groups, v)
             if group is not None and group not in mine:
                 continue
-            f = r[6] if who == "family" else None
+            f = r[7] if who == "family" else None
             if f is not None and f.relation == "child" and not f.exception_reason and (f.date_of_birth is None or too_old(f.date_of_birth, today(), age)):
                 continue
             out.append({"key": f"F{f.id}" if f else f"M{r.id}", "name": r.name, "line": ("Spouse" if f.relation == "spouse" else "Child") if f else ", ".join(names[g] for g in mine if g in names),
-                        "number": r.member_number, "photo": (r.id, f"f{f.id}" if f else "member") in pictures, "printed_on": r.printed_on})
+                        "number": r.member_number, "photo": (r.id, f"f{f.id}" if f else "member") in pictures, "printed_on": r.printed_on, "chip": r.chip})
     return {"total": len(out), "most": MOST, "rows": out[:300], "style": _style(s), "colors": COLORS}
 
 
@@ -98,17 +99,17 @@ def data(body: Keys, user: m.User = Depends(CARDS), s: Session = Depends(get_db)
             elif len(card.code) > CARD_MAX:
                 card.code, card.printed_on = new_code("M"), None
             photo, line, mine = s.get(m.Photo, (x.id, "member")), "Member", of(x.vip, x.groups, v)
-            code, raw = card.code, photo.data if photo else None
+            code, chip, raw = card.code, card.chip, photo.data if photo else None
         elif kind == "F":
             if len(x.code) > CARD_MAX:
                 x.code, x.printed_on = new_code("F"), None
             photo, line, mine = s.get(m.Photo, (x.member_id, f"f{x.id}")), "Associate member", []
-            code, raw = x.code, photo.data if photo else None
+            code, chip, raw = x.code, x.chip, photo.data if photo else None
         else:
-            line, mine, code, raw, until = x.detail if x.kind == "staff" and x.detail else KINDS[x.kind], x.groups or [], x.code, x.photo, x.end
+            line, mine, code, chip, raw, until = x.detail if x.kind == "staff" and x.detail else KINDS[x.kind], x.groups or [], x.code, x.chip, x.photo, x.end
         out.append({"key": key, "name": x.name, "line": line, "number": member.member_number if member else None, "category": next((names[g] for g in mine if g in names), None),
                     "since": member.date_joined.year if kind == "M" and member.date_joined else None, "until": until, "blood": getattr(x, "blood_group", None),
-                    "photo": pic(raw), "qr": segno.make_qr(code, error="m").svg_data_uri(scale=10, border=0)})
+                    "code": code, "chip": chip, "photo": pic(raw), "qr": segno.make_qr(code, error="m").svg_data_uri(scale=10, border=0)})
     audit(s, user.username, "system", 0, "cards_open", after={"cards": len(out)})
     s.commit()
     return {"cards": out, "style": _style(s)}
@@ -124,6 +125,48 @@ def printed(body: Keys, user: m.User = Depends(CARDS), s: Session = Depends(get_
             audit(s, user.username, "access_person" if kind == "S" else "member", x.member_id if kind == "F" else x.id, "card_printed", after={"name": x.name})
     s.commit()
     return {"ok": True}
+
+
+class Chip(BaseModel):
+    key: str = Field(max_length=20)
+    chip: str | None = Field(None, max_length=40)  # empty: take it off
+
+
+def _name(s: Session, x) -> str:
+    return s.get(m.Member, x.member_id).name if isinstance(x, m.MemberCard) else x.name
+
+
+@router.put("/cards/chip")
+def set_chip(body: Chip, user: m.User = Depends(require_any("cards.print", "access.manage")), s: Session = Depends(get_db)):
+    """The number inside a contactless card, as the reader gives it. The gates get it with the next update."""
+    kind, x = _row(s, body.key)
+    row, number = x, "".join((body.chip or "").split()) or None
+    if kind == "M":
+        row = s.get(m.MemberCard, x.id)
+        if row is None:
+            row = m.MemberCard(member_id=x.id, code=new_code("M"))
+            s.add(row)
+            s.flush()
+    if number:
+        if not number.isdigit() or not 7 <= len(number) <= 17:
+            raise HTTPException(422, "The chip number has 7 to 17 digits, and no letters. If your reader gives letters, set the reader to decimal numbers")
+        other = chip_owner(s, number)
+        if other is not None and other is not row:
+            raise HTTPException(409, f"This card is already given to {_name(s, other)}")
+    before, row.chip = row.chip, number
+    audit(s, user.username, "access_person" if kind == "S" else "member", x.member_id if kind == "F" else x.id, "card_chip", before={"chip": before}, after={"name": x.name, "chip": number})
+    s.commit()
+    return {"chip": number}
+
+
+@router.get("/cards/numbers.xlsx")
+def numbers(user: m.User = Depends(require("access.manage")), s: Session = Depends(get_db)):
+    """For entering people in the door devices by hand, when the gateway PC is not used."""
+    rows = [[p["id"], p["member_number"], p["name"], p["relation"].capitalize(), p["code"], p["chip"], min(p["verdict"].until, NO_END)] for p in everyone(s, today()) if p["verdict"].allowed and p["code"]]
+    rows += [[f"S{x.id}", "", x.name, KINDS[x.kind], x.code, x.chip, x.end or NO_END] for x in s.scalars(select(m.AccessPerson).where(m.AccessPerson.active, or_(m.AccessPerson.end.is_(None), m.AccessPerson.end >= today())).order_by(m.AccessPerson.name))]
+    audit(s, user.username, "system", 0, "export_card_numbers", after={"rows": len(rows)})
+    s.commit()
+    return excel(["Person ID", "Member number", "Name", "Kind", "QR card number", "Chip card number", "Valid until"], rows)
 
 
 class Style(BaseModel):

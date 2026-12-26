@@ -54,7 +54,13 @@ export async function work(path, form, tell = () => {}) {
   throw new Error('This takes too long. Try a smaller file.');
 }
 
+/* Each page has a turn. When another page is opened, the answers for the old page are dropped, so it cannot draw over the new one. */
+let turn = 0;
 export async function api(path, opts = {}) {
+  const mine = turn;
+  try { return await call(path, opts); } finally { if (mine !== turn && !path.startsWith('/auth/login')) await new Promise(() => {}); }
+}
+async function call(path, opts) {
   const res = await ask(path, {
     method: opts.method || 'GET',
     headers: {'Content-Type': 'application/json', ...(token() ? {Authorization: 'Bearer ' + token()} : {})},
@@ -147,21 +153,22 @@ function passwordView() {
 async function memberView(number) {
   shell('<div class="card">Loading...</div>');
   let m;
-  try { m = await api('/members/' + encodeURIComponent(number)); }
+  try { m = await api('/members/' + encodeURIComponent(number) + '?photo=true'); }
   catch (e) { shell(`<div class="card"><div class="msg er">${esc(e.message)}</div><p><a href="#/members">Back to search</a></p></div>`); return; }
   const [label, cls] = STATUS[m.status] || [m.status, 'wa'];
   const blocked = m.status !== 'active'
     ? `<div class="msg ${cls}">${{on_hold: 'This member is on hold', left: 'This member has left', pending: 'This new membership waits for approval from another person', refused: 'This membership was not approved'}[m.status]}. The member cannot log in or use any service.${['pending', 'refused'].includes(m.status) ? '<div id="apx" class="lib"></div>' : ''}</div>` : '';
   const subs = m.subscriptions.map(s => `<div class="row"><span><b>${esc(s.name)}</b><div class="mu">Paid up to ${date(s.paid_up_to)}${s.ended_on ? `. Stopped ${date(s.ended_on)}` : ''}</div>${can('members.edit') && s.code !== 'membership' && !s.ended_on ? `<button class="lnk" data-stop="${esc(s.code)}">Stop</button>` : ''} ${can('users.manage') ? `<button class="lnk" data-fix="${esc(s.code)}">Correct</button><div class="fx"></div>` : ''}</span>
     ${Number(s.due_now) > 0 ? `<span class="tag wa">${bd(s.due_now)} due</span>` : '<span class="tag ok">Up to date</span>'}</div>`).join('');
-  shell(`<div class="card" style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:center">
-      <div><h1>${esc(m.title ? m.title + ' ' : '')}${esc(m.name)}</h1>
+  shell(`<div class="card" style="display:flex;gap:16px 24px;flex-wrap:wrap;align-items:center">
+      <div class="face">${m.photo ? `<img src="${m.photo}" alt="Photo of ${esc(m.name)}">` : `<div aria-hidden="true">${esc(m.name.trim()[0] || '')}</div>`}${can('members.edit') ? `<label class="lnk">${m.photo ? 'Change photo' : 'Add photo'}<input type="file" id="mph" accept="image/*"></label>` : ''}</div>
+      <div style="flex:1;min-width:220px"><h1>${esc(m.title ? m.title + ' ' : '')}${esc(m.name)}</h1>
       <div class="mu">Member ${esc(m.member_number)}${m.old_member_number ? ' · Old number ' + esc(m.old_member_number) : ''} · Joined ${date(m.date_joined)}</div>
       ${m.company_name || m.profession ? `<div class="mu">${[m.designation, m.profession, m.company_name].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
       <div style="margin-top:10px"><span class="tag ${cls}">${label}</span></div></div>
       <a class="btn p" href="#/details/${encodeURIComponent(m.member_number)}">${can('members.edit') ? 'Edit details' : 'Full details'}</a>
       ${can('payments.receive') && !['pending', 'refused'].includes(m.status) ? `<a class="btn p" href="#/pay/${encodeURIComponent(m.member_number)}">Receive payment</a>` : ''}</div>
-    ${blocked}
+    <div id="phe"></div>${blocked}
     <div class="grid"><section class="card"><h2>Outstanding dues</h2><div class="big">${bd(m.total_due)}</div>
       <div class="mu" style="margin-bottom:8px">Worked out to ${date(m.as_of)} from the periods, payments and waive offs. All amounts include 10% VAT.</div>
       ${!Number(m.total_due) ? '<div class="mu">Nothing is due.</div>' : can('payments.receive') ? `<a href="#/pay/${encodeURIComponent(m.member_number)}">See each month and receive the payment</a>` : ''}</section>
@@ -172,6 +179,8 @@ async function memberView(number) {
       <div class="row"><span class="mu">Company</span><span>${esc(m.company_name || '-')}</span></div>
       <div class="row"><span class="mu">CPR</span><span>${esc(m.cpr_masked || '-')}</span></div></section></div></div>`);
   correctForm(number, m);
+  const pick = document.getElementById('mph');
+  if (pick) pick.onchange = () => savePhoto(number, 'member', pick.files[0]).catch(e => showError(document.getElementById('phe'), e));
   if (document.getElementById('apx')) memberApproval(m.member_number, m.status, document.getElementById('apx'));
 }
 
@@ -260,7 +269,8 @@ async function payView(number) {
 
 /* ---------- routing ---------- */
 export async function route() {
-  try { await draw(); } catch (e) { if (me) shell(`<div class="card"><div class="msg er">${esc(e.message)}</div></div>`); }
+  const mine = ++turn;
+  try { await draw(); } catch (e) { if (me && mine === turn) shell(`<div class="card"><div class="msg er">${esc(e.message)}</div></div>`); }
 }
 
 async function draw() {
@@ -413,14 +423,11 @@ async function fullMember(number) {
     };
   }
   const pics = await api(url + '/photos');
-  const slots = [['member', 'Member'], ['associate', 'Associate member'], ['family', 'Family photo'], ...people.map(p => ['f' + p.id, p.name])];
-  box.insertAdjacentHTML('afterbegin', `<section class="card" style="margin-top:12px"><h2>Photos</h2><div id="ph"></div><div style="display:flex;flex-wrap:wrap;gap:16px">
+  const slots = [['member', d.name], ...people.map(p => ['f' + p.id, `${p.name} (${p.relation})`]), ['family', 'Family photo, all together']];
+  box.insertAdjacentHTML('afterbegin', `<section class="card" style="margin-top:12px"><h2>Photos</h2><div id="ph"></div>${pics.associate ? `<p class="mu">There is an earlier photo without a name. If it is the spouse or a child, save it and choose it again under the right person.<br><img src="${pics.associate}" alt="Earlier photo" style="width:100px;border-radius:8px"></p>` : ''}<div style="display:flex;flex-wrap:wrap;gap:16px">
     ${slots.map(([k, n]) => `<div style="width:150px">${pics[k] ? `<img src="${pics[k]}" alt="" style="width:150px;border-radius:8px">` : '<div class="mu">No photo</div>'}<div>${esc(n)}</div>${can('members.edit') ? `<input type="file" accept="image/*" data-slot="${k}" style="width:150px" aria-label="Photo of ${esc(n)}">` : ''}</div>`).join('')}</div></section>`);
   box.querySelectorAll('[data-slot]').forEach(input => { input.onchange = async () => {
-    try {
-      await api(`${url}/photos/${input.dataset.slot}`, {method: 'PUT', body: {image: await shrink(input.files[0], input.dataset.slot === 'family' ? 1000 : 600)}});
-      route();
-    } catch (e) { showError(box.querySelector('#ph'), e); }
+    try { await savePhoto(number, input.dataset.slot, input.files[0]); } catch (e) { showError(box.querySelector('#ph'), e); }
   }; });
   if (can('messages.send') || can('payments.receive')) await remindBox(number, box);
   await oldPayments(number, box);
@@ -456,6 +463,12 @@ async function wishesCard(number, box) {
   };
 }
 
+async function savePhoto(number, slot, file) {
+  if (!file) return;
+  await api(`/members/${encodeURIComponent(number)}/photos/${slot}`, {method: 'PUT', body: {image: await shrink(file, slot === 'family' ? 1000 : 600)}});
+  route();
+}
+
 async function shrink(file, max = 600) {
   const pic = await createImageBitmap(file);
   const scale = Math.min(1, max / Math.max(pic.width, pic.height));
@@ -467,7 +480,7 @@ async function shrink(file, max = 600) {
 function bulkPhotos(card) {
   const box = document.createElement('div');
   box.innerHTML = `<section class="card" style="margin-top:12px"><h2>Bulk photo upload</h2>
-    <div class="mu">Name each file by member number, CPR or old number, for example 10245.jpg. For the associate member use 10245_associate.jpg.</div>
+    <div class="mu">Name each file by member number, CPR or old number, for example 10245.jpg. For the spouse use 10245_spouse.jpg, for a child the name, such as 10245_Anu.jpg, and for the family photo 10245_family.jpg. Spouse and children must be in the family list first.</div>
     <input type="file" id="bpf" accept="image/*" multiple aria-label="Photos"><br><label><input type="checkbox" id="bpr"> Replace photos already saved</label><br>
     <button class="btn" id="bpc">Check files</button> <button class="btn p" id="bpu" hidden>Upload</button><div id="bpo"></div></section>`;
   card.parentElement.appendChild(box);

@@ -16,6 +16,7 @@ from .api_members import get_member, today
 from .auth import require, require_any
 from .billing import ZERO, money
 from .deps import get_db
+from .permissions import CUSTOM, desk_items
 from .pay import METHODS, Part, parts_of, read, words
 from .reports import paid_dates
 from .services import audit, next_number
@@ -29,6 +30,33 @@ def _desk(s: Session, desk_id: int, lock: bool = False) -> m.Desk:
     if d is None or not d.active:
         raise HTTPException(404, "No such desk")
     return d
+
+
+def _mine(s: Session, user: m.User, desk_id: int, lock: bool = False) -> m.Desk:
+    """A desk this login may use."""
+    d = _desk(s, desk_id, lock)
+    if desk_items(user, d.id) is None:
+        raise HTTPException(403, f"{d.name} is not one of your desks")
+    return d
+
+
+def _rows_for(user: m.User, stmt):
+    """Only the collections of the own desks. With only some items of a desk: what this person received there."""
+    if user.desks is None or desk_items(user, 0) is True:
+        return stmt
+    whole = [int(k) for k, v in user.desks.items() if v is None]
+    part = [int(k) for k, v in user.desks.items() if v is not None]
+    return stmt.where(m.Payment.desk_id.in_(whole) | (m.Payment.desk_id.in_(part) & (m.Payment.created_by == user.username)))
+
+
+def _check_items(s: Session, user: m.User, d: m.Desk, body: "Pay"):
+    allowed, names = desk_items(user, d.id), set(values(s, f"desk:{d.id}"))
+    if allowed is True:
+        return
+    for name in [i.name for i in body.items] or [body.service or ""]:
+        name = " ".join(name.split())
+        if (name if name in names else CUSTOM) not in allowed:
+            raise HTTPException(403, f"{name or 'This item'} is not one of your items")
 
 
 def unsettled(s: Session) -> dict[int, dict[str, Decimal]]:
@@ -82,9 +110,15 @@ def config(d: m.Desk) -> Config:
 def desks(user: m.User = Depends(USE), s: Session = Depends(get_db)):
     open_ = unsettled(s)
     now = dict(s.execute(select(m.Payment.desk_id, func.sum(m.Payment.amount)).where(m.Payment.kind == "desk", m.Payment.paid_on == today()).group_by(m.Payment.desk_id)).all())
-    return [{"id": d.id, "name": d.name, "services": values(s, f"desk:{d.id}"), "config": config(d).model_dump(mode="json"), "today": f"{money(now.get(d.id) or 0):.3f}",
+    def one(d: m.Desk, items) -> dict:
+        names, c = values(s, f"desk:{d.id}"), config(d).model_dump(mode="json")
+        if items is not True:
+            names, c["custom"] = [n for n in names if n in items], c["custom"] and CUSTOM in items
+        return {"services": names, "config": c}
+
+    return [{"id": d.id, "name": d.name, **one(d, items), "today": f"{money(now.get(d.id) or 0):.3f}",
              "unsettled": f"{sum(open_.get(d.id, {}).values(), ZERO):.3f}", "by_method": {k: f"{v:.3f}" for k, v in open_.get(d.id, {}).items()}}
-            for d in s.scalars(select(m.Desk).where(m.Desk.active).order_by(m.Desk.id))]
+            for d in s.scalars(select(m.Desk).where(m.Desk.active).order_by(m.Desk.id)) if (items := desk_items(user, d.id)) is not None]
 
 
 class DeskIn(BaseModel):
@@ -227,14 +261,16 @@ def work_out(s: Session, d: m.Desk, body: Pay) -> tuple[Decimal, dict, m.Member 
 
 @router.post("/desks/{desk_id}/quote")
 def quote(desk_id: int, body: Pay, user: m.User = Depends(USE), s: Session = Depends(get_db)):
-    d = _desk(s, desk_id)
+    d = _mine(s, user, desk_id)
+    _check_items(s, user, d, body)
     total, details, member = work_out(s, d, body)
     return {"total": f"{total:.3f}", **details, "member_name": member.name if member else None}
 
 
 @router.post("/desks/{desk_id}/payments", status_code=201)
 def receive(desk_id: int, body: Pay, user: m.User = Depends(USE), s: Session = Depends(get_db)):
-    d = _desk(s, desk_id, lock=True)
+    d = _mine(s, user, desk_id, lock=True)
+    _check_items(s, user, d, body)
     total, details, member = work_out(s, d, body)
     name = member.name if member else body.name
     if len(name) < 2:
@@ -274,10 +310,10 @@ def payments(desk_id: int | None = None, open: bool = False, user: m.User = Depe
     if open:
         stmt = stmt.where(m.Payment.settlement_id.is_(None))
     return [{"receipt_no": p.receipt_no, "day": p.paid_on, "desk": desk, "about": p.about, "name": p.payer_name, "mobile": (p.details or {}).get("mobile"), "member": bool(p.member_id), "amount": f"{p.amount:.3f}", "method": p.method, "method_text": words(p), "by": p.created_by, "returned": p.reverses_id is not None,
-             "settled": day} for p, desk, day in s.execute(stmt.order_by(m.Payment.id.desc()).limit(100))]
+             "settled": day} for p, desk, day in s.execute(_rows_for(user, stmt).order_by(m.Payment.id.desc()).limit(100))]
 
 
-def _track(s: Session, day_from: date | None, day_to: date | None, desk_id: int | None) -> list[dict]:
+def _track(s: Session, user: m.User, day_from: date | None, day_to: date | None, desk_id: int | None) -> list[dict]:
     """One row for each item of each desk receipt. A returned receipt counts back."""
     day_to = day_to or today()
     day_from = day_from or day_to.replace(day=1)
@@ -288,7 +324,7 @@ def _track(s: Session, day_from: date | None, day_to: date | None, desk_id: int 
     if desk_id:
         stmt = stmt.where(m.Payment.desk_id == desk_id)
     out = []
-    for p, desk, number in s.execute(stmt.order_by(m.Payment.id)):
+    for p, desk, number in s.execute(_rows_for(user, stmt).order_by(m.Payment.id)):
         d, sign = p.details or {}, -1 if p.amount < 0 else 1
         for x in d.get("lines") or [{"name": p.about, "quantity": 1, "amount": f"{abs(p.amount):.3f}"}]:
             out.append({"day": p.paid_on, "receipt_no": p.receipt_no, "desk": desk, "item": x["name"], "quantity": sign * x["quantity"], "amount": sign * Decimal(x["amount"]), "name": p.payer_name,
@@ -301,7 +337,7 @@ TRACK = require_any("desks.settle", "reports.view")
 
 @router.get("/desks/track")
 def track(day_from: date | None = None, day_to: date | None = None, desk_id: int | None = None, user: m.User = Depends(TRACK), s: Session = Depends(get_db)):
-    rows, by = _track(s, day_from, day_to, desk_id), {}
+    rows, by = _track(s, user, day_from, day_to, desk_id), {}
     for x in rows:
         t = by.setdefault((x["desk"], x["item"]), [0, ZERO, set()])
         t[0], t[1] = t[0] + x["quantity"], t[1] + x["amount"]
@@ -311,7 +347,7 @@ def track(day_from: date | None = None, day_to: date | None = None, desk_id: int
 
 @router.get("/desks/track.xlsx")
 def track_file(day_from: date | None = None, day_to: date | None = None, desk_id: int | None = None, user: m.User = Depends(TRACK), s: Session = Depends(get_db)):
-    rows = _track(s, day_from, day_to, desk_id)
+    rows = _track(s, user, day_from, day_to, desk_id)
     audit(s, user.username, "system", 0, "export_desks", after={"rows": len(rows)})
     s.commit()
     return excel(["Date", "Receipt", "Desk", "Item", "Quantity", "Amount (BD)", "Name", "Mobile", "Member number", "Month", "Paid by", "Received by"],
@@ -326,7 +362,7 @@ class Settle(BaseModel):
 
 @router.post("/desks/{desk_id}/settle")
 def settle(desk_id: int, body: Settle, user: m.User = Depends(require("desks.settle")), s: Session = Depends(get_db)):
-    d = _desk(s, desk_id, lock=True)  # no new collection can slip in while settling
+    d = _mine(s, user, desk_id, lock=True)  # no new collection can slip in while settling
     rows = s.scalars(select(m.Payment).where(m.Payment.kind == "desk", m.Payment.desk_id == d.id, m.Payment.settlement_id.is_(None))).all()
     by: dict[str, Decimal] = {}
     for p in rows:
@@ -358,4 +394,4 @@ def settle(desk_id: int, body: Settle, user: m.User = Depends(require("desks.set
 def settlements(user: m.User = Depends(USE), s: Session = Depends(get_db)):
     return [{"id": x.id, "desk": name, "day": x.day, "total": f"{x.total:.3f}", "by_method": x.by_method, "by": x.created_by, "note": x.note,
              "received": f"{x.received if x.received is not None else x.total:.3f}", "received_by": x.received_by or x.by_method}
-            for x, name in s.execute(select(m.Settlement, m.Desk.name).join(m.Desk, m.Desk.id == m.Settlement.desk_id).order_by(m.Settlement.id.desc()).limit(50))]
+            for x, name in s.execute(select(m.Settlement, m.Desk.name).join(m.Desk, m.Desk.id == m.Settlement.desk_id).order_by(m.Settlement.id.desc()).limit(300)) if desk_items(user, x.desk_id) is not None][:50]

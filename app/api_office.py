@@ -19,7 +19,7 @@ from .api_members import get_member, today
 from .auth import current_user, require, require_any
 from .billing import VAT_RATE, money
 from .deps import get_db
-from .permissions import PERMS, ROLES, WORDS, allowed
+from .permissions import PERMS, ROLES, WORDS, allowed, desk_items
 from .reports import dues
 from .services import (BillingError, accrue, approve_waiver, audit, balance, paid_up_to, reject_waiver, request_waiver, unpaid_periods)
 
@@ -156,7 +156,7 @@ def dashboard(user: m.User = Depends(current_user), s: Session = Depends(get_db)
             card.update(big=str(s.scalar(select(func.count()).select_from(m.Problem).where(m.Problem.answer.is_(None)))), link="#/messages/problems")
         elif code == "desks":
             open_, names = unsettled(s), dict(s.execute(select(m.Desk.id, m.Desk.name)).all())
-            each = {names[k]: sum(v.values(), Decimal(0)) for k, v in open_.items()}
+            each = {names[k]: sum(v.values(), Decimal(0)) for k, v in open_.items() if desk_items(user, k) is not None}
             card.update(big=f"BD {sum(each.values(), Decimal(0)):.3f}", rows=[[k, f"BD {v:.3f}"] for k, v in each.items()], link="#/desks" if allowed(user, "desks.receive") else None)
         elif code == "events":
             card.update(link="#/events", rows=[[e.name, f"{e.day:%d/%m}" + (f", {clock(e.starts)}" if e.starts else "")] for e in s.scalars(

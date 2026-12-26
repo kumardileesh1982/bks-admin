@@ -1,6 +1,7 @@
 /* Membership cards for a card printer such as a Zebra. Each side is drawn at 300 dpi for a CR80 card, 85.6 x 54 mm,
    so what is seen here, what is printed and what is saved are the same picture. */
-import { api, esc, shell, showError } from './app.js';
+import { api, can, download, esc, shell, showError } from './app.js';
+import { chipList, spaced } from './chips.js';
 import { groups } from './groups.js';
 import { save } from './pdf.js';
 import { $, D, field, options, post, press, put, table, val } from './ui.js';
@@ -69,7 +70,7 @@ function back(p, st) {
   g.fillStyle = '#222'; write(g, st.back || ' ', W / 2, 312, 860, 34, 4, 500, 22);
   g.strokeStyle = '#444'; g.lineWidth = 2; g.beginPath(); g.moveTo(610, 520); g.lineTo(940, 520); g.stroke();
   g.fillStyle = '#444'; g.font = `500 24px ${FONT}`; g.fillText('Authorised signatory', 775, 552);
-  g.textAlign = 'left'; g.fillText(p.number ? `No ${p.number}` : p.name.slice(0, 32), 60, 552);
+  g.textAlign = 'left'; g.fillText(p.number ? `Membership No ${p.number}` : p.name.slice(0, 32), 60, 520); g.fillText(`Card No ${spaced(p.code)}`, 60, 552);
   return c;
 }
 
@@ -111,6 +112,7 @@ export async function cardsView(who = 'member') {
   shell(`<div class="lib"><h1>Membership cards</h1><p class="mu">For the Zebra card printer. Choose people, look at the card, then print or save it.</p><nav class="tabs" aria-label="Cards">${WHO.map(([k, n]) => `<a href="#/cards/${k}" ${k === who ? 'aria-current="page"' : ''}>${n}</a>`).join('')}</nav>
     <section class="card"><div class="fil"><div class="f"><label for="cp">Show</label><select id="cp">${options([['no', 'Card not printed yet'], ['yes', 'Already printed'], ['all', 'Everyone']], F.printed)}</select></div><div class="f"><label for="cgr">Category</label><select id="cgr">${options(G.map(g => [g.id, g.name]), F.group, 'All')}</select></div>${field('cq', 'Name or member number', `<input id="cq" type="search" value="${esc(F.q)}">`)}<button class="p" id="cs">Search</button></div><div id="cx"></div><div id="cl">Loading...</div></section>
     <section class="card" id="cv" hidden></section>
+    ${can('access.manage') ? `<section class="card"><h2>Card numbers for the door devices</h2><p class="mu">With the BKS gateway PC, the numbers go to the Hikvision devices by themselves. Without it, use this file to enter the people in the Hikvision software. It has the QR number, the chip number and the last day for everyone who may enter now.</p><button id="cnx">Download card numbers (Excel)</button></section>` : ''}
     <section class="card"><details><summary class="lnk">Colour and back of the card</summary><div id="cst" style="margin-top:14px"></div></details></section>
     <details class="how"><summary>Printer settings, the first time</summary><ol><li>Install the Zebra driver on the office PC, and choose card size CR80.</li><li>Press Print cards. In the print window choose the Zebra printer.</li><li>Paper size: CR80 or 54 x 86 mm. Margins: None. Scale: 100. Layout: Landscape.</li><li>For both sides, switch on "Print on both sides" in the printer, if your printer can do it. If not, untick "Print the back too".</li><li>Print one card first and scan its QR in Gate check.</li></ol></details></div>`);
   const chosen = new Set();
@@ -121,7 +123,7 @@ export async function cardsView(who = 'member') {
     r = await api('/cards?' + new URLSearchParams({who, printed: F.printed, q: F.q, ...(F.group && {group: F.group})}));
     if (!$('cl')) return;
     chosen.clear(); $('cv').hidden = true;
-    $('cl').innerHTML = `<div class="lbar"><b>${r.total} ${r.total === 1 ? 'person' : 'people'}</b><button id="ca" ${r.total ? '' : 'disabled'}>Tick the first ${Math.min(r.most, r.total)}</button><button class="p sp" id="cb" disabled>See the cards</button></div>${table(['', 'Name', 'Photo', 'Printed'], r.rows.map(x => [`<input type="checkbox" data-k="${x.key}" aria-label="Choose ${esc(x.name)}">`, `<b>${esc(x.name)}</b><div class="mu">${[x.number, x.line].filter(Boolean).map(esc).join(' · ')}</div>`, x.photo ? '<span class="tag ok">Yes</span>' : '<span class="tag wa">No photo</span>', x.printed_on ? D(x.printed_on) : '-']), 'Nobody found.')}${r.total > r.rows.length ? `<p class="mu">Showing ${r.rows.length} of ${r.total}. Search to see others.</p>` : ''}`;
+    $('cl').innerHTML = `<div class="lbar"><b>${r.total} ${r.total === 1 ? 'person' : 'people'}</b><button id="ca" ${r.total ? '' : 'disabled'}>Tick the first ${Math.min(r.most, r.total)}</button><button class="p sp" id="cb" disabled>See the cards</button></div>${table(['', 'Name', 'Photo', 'Printed', 'Chip number'], r.rows.map(x => [`<input type="checkbox" data-k="${x.key}" aria-label="Choose ${esc(x.name)}">`, `<b>${esc(x.name)}</b><div class="mu">${[x.number, x.line].filter(Boolean).map(esc).join(' · ')}</div>`, x.photo ? '<span class="tag ok">Yes</span>' : '<span class="tag wa">No photo</span>', x.printed_on ? D(x.printed_on) : '-', esc(x.chip || '-')]), 'Nobody found.')}${r.total > r.rows.length ? `<p class="mu">Showing ${r.rows.length} of ${r.total}. Search to see others.</p>` : ''}`;
     document.querySelectorAll('[data-k]').forEach(b => { b.onchange = () => { if (b.checked && chosen.size >= r.most) { b.checked = false; showError($('cx'), new Error(`At most ${r.most} cards in one print`)); return; } b.checked ? chosen.add(b.dataset.k) : chosen.delete(b.dataset.k); count(); }; });
     $('ca').onclick = () => { chosen.clear(); document.querySelectorAll('[data-k]').forEach((b, i) => { b.checked = i < r.most; if (b.checked) chosen.add(b.dataset.k); }); count(); };
     $('cb').onclick = () => press($('cb'), 'cx', see);
@@ -135,8 +137,9 @@ export async function cardsView(who = 'member') {
     const none = x.cards.filter(p => !p.photo).length;
     $('cv').hidden = false;
     $('cv').innerHTML = `<h2>${drawn.length} card${drawn.length === 1 ? '' : 's'}</h2>${none ? `<div class="msg wa">${none} without a photo. Add the photo on the member page first, or print with the first letter.</div>` : ''}<label><input type="checkbox" id="cbk" checked>Print the back too</label>
-      <div class="lbar" style="margin:14px 0"><button class="p go" id="cgo">Print cards</button><button id="cpd">Save as PDF</button>${drawn.length === 1 ? '<button id="cpn">Save as picture</button>' : ''}</div><div id="cvx"></div><div class="cprev" id="cpv"></div>${drawn.length > 6 ? `<p class="mu">The first 6 are shown.</p>` : ''}`;
+      <div class="lbar" style="margin:14px 0"><button class="p go" id="cgo">Print cards</button><button id="cpd">Save as PDF</button>${drawn.length === 1 ? '<button id="cpn">Save as picture</button>' : ''}</div><div id="cvx"></div><div class="cprev" id="cpv"></div>${drawn.length > 6 ? `<p class="mu">The first 6 are shown.</p>` : ''}<h2 style="margin-top:24px">Chip numbers, only for cards with a chip</h2><p class="mu">Click in the first box and hold that person's card on the USB reader. It goes to the next person by itself. Plain cards need nothing here: the QR number is already known to the system.</p><div id="cch"></div>`;
     drawn.slice(0, 6).forEach(([a, b]) => $('cpv').append(a, b));
+    chipList($('cch'), x.cards);
     const sides = () => drawn.flatMap(([a, b]) => ($('cbk').checked ? [a, b] : [a]));
     $('cbk').onchange = () => { drawn.forEach(([, b]) => { b.hidden = !$('cbk').checked; }); };
     const ask = () => { $('cvx').innerHTML = '<div class="msg wa">Did the cards come out correctly? <button class="p" id="cok" style="margin-left:10px">Yes, mark as printed</button></div>'; $('cok').onclick = () => press($('cok'), 'cx', async () => { await post('/cards/printed', {keys}); await load(); $('cx').innerHTML = `<div class="msg ok">${keys.length} marked as printed.</div>`; }); };
@@ -150,6 +153,7 @@ export async function cardsView(who = 'member') {
     $('cst').innerHTML = `<div class="fil"><div class="f"><label for="cc_">Colour</label><select id="cc_">${options(r.colors.map(c => [c, c[0].toUpperCase() + c.slice(1)]), st.color)}</select></div></div><div class="f"><label for="cbt">Text on the back (200 letters)</label><textarea id="cbt" rows="3" maxlength="200">${esc(st.back)}</textarea></div><label style="display:block;margin:12px 0"><input type="checkbox" id="cct" ${st.category ? 'checked' : ''}>Show the category, such as VIP, on the card</label><button class="p" id="csv">Save</button><div id="cso"></div>`;
     $('csv').onclick = () => press($('csv'), 'cso', async () => { await put('/cards/style', {color: val('cc_'), back: val('cbt'), category: $('cct').checked}); $('cso').innerHTML = '<div class="msg ok">Saved. The next cards use it.</div>'; $('cv').hidden = true; });
   };
+  if ($('cnx')) $('cnx').onclick = () => press($('cnx'), 'cx', () => download('/cards/numbers.xlsx', 'BKS card numbers.xlsx'));
   const run = () => press($('cs'), 'cx', load);
   $('cs').onclick = run; $('cp').onchange = run; $('cgr').onchange = run; $('cq').onkeydown = e => { if (e.key === 'Enter') run(); };
   await load();

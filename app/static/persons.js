@@ -1,5 +1,6 @@
 /* Access control: people who are not members but may enter. Staff, guests who stay at BKS, and others. */
 import { api, can, esc, showError } from './app.js';
+import { chipForm, spaced } from './chips.js';
 import { groupTags, groupTicks, groups, ticked } from './groups.js';
 import { openDialog } from './library.js';
 import { $, D, field, jpeg, options, post, press, put, sure, table, today, val } from './ui.js';
@@ -55,7 +56,8 @@ function form(x, G, done) {
 async function showPass(x, manage, done) {
   const r = await api(`/access/persons/${x.id}/pass?base=${encodeURIComponent(location.origin)}`), q = new URLSearchParams(r.url.split('#')[1]);
   const [pic] = await api(`/public/pass?c=${encodeURIComponent(q.get('p'))}&t=${encodeURIComponent(q.get('t'))}`);
-  const w = openDialog(`<h2>Pass of ${esc(x.name)}</h2><p class="mu">The person shows this QR at the gate. Print it as a card in Membership cards, or send it.</p><div style="text-align:center"><img src="${pic.qr}" alt="QR of the pass" style="width:min(260px,70vw)"><div class="mu">${esc(pic.line)}</div></div>
+  const w = openDialog(`<h2>Pass of ${esc(x.name)}</h2><p class="mu">The person shows this QR at the gate. Print it as a card in Membership cards, or send it.</p><div style="text-align:center"><img src="${pic.qr}" alt="QR of the pass" style="width:min(260px,70vw)"><div class="mu">${esc(pic.line)}</div></div><p class="mu" style="text-align:center">Card number (QR): <b>${spaced(x.code)}</b><br>Chip number: <b>${esc(x.chip || 'none')}</b> ${manage ? `<button class="lnk" id="qch">${x.chip ? 'Change' : 'Add the chip number'}</button>` : ''}</p><div id="qcf"></div>
     <div class="lbar" style="margin:14px 0 0">${r.whatsapp ? `<a class="btn p" target="_blank" rel="noopener" href="${esc(r.whatsapp)}">Send by WhatsApp</a>` : ''}<a class="btn" target="_blank" rel="noopener" href="${esc(r.url)}">Open the page</a>${manage ? '<button id="qnew">Card lost: new QR</button>' : ''}<button data-x>Close</button></div><div id="qnx"></div>`, 's');
+  if (manage) $('qch').onclick = () => chipForm($('qcf'), 'S' + x.id, x.chip, async () => { w.close(); await done(); });
   if (manage) sure($('qnew'), 'Press again: the old QR stops', () => press($('qnew'), 'qnx', async () => { const n = await post(`/access/persons/${x.id}/new-card`); w.close(); await done(); await showPass(n, manage, done); }));
 }

@@ -77,8 +77,9 @@ class Hikvision:
             "employeeNo": p["id"], "name": p["name"], "userType": "normal", "doorRight": numbers,
             "RightPlan": [{"doorNo": d, "planTemplateNo": "1"} for d in doors], "maxOpenDoorTime": p["times"],
             "Valid": {"enable": True, "beginTime": p["begin"] + "T00:00:00", "endTime": min(p["end"], "2037-12-31") + "T23:59:59", "timeType": "local"}}})
-        self.call("PUT", "/ISAPI/AccessControl/CardInfo/SetUp?format=json",
-                  {"CardInfo": {"employeeNo": p["id"], "cardNo": p["card"], "cardType": "normalCard"}})
+        for number in filter(None, (p["card"], p.get("chip"))):  # the QR, and the chip when the card has one
+            self.call("PUT", "/ISAPI/AccessControl/CardInfo/SetUp?format=json",
+                      {"CardInfo": {"employeeNo": p["id"], "cardNo": number, "cardType": "normalCard"}})
 
     def delete_person(self, person_id: str):
         self.call("PUT", "/ISAPI/AccessControl/UserInfo/Delete?format=json",
@@ -246,7 +247,7 @@ class Gateway:
                 old = want.get(p["id"])
                 want[p["id"]] = {**{k: v for k, v in p.items() if k != "devices"}, "end": max(p["end"], old["end"]) if old else p["end"], "doors": sorted({*mine, *(old["doors"] if old else [])})}
         held = self.state["held"].setdefault(host, {})
-        gone = [i for i, p in held.items() if i not in want or want[i]["card"] != p["card"]]
+        gone = [i for i, p in held.items() if i not in want or (want[i]["card"], want[i].get("chip")) != (p["card"], p.get("chip"))]
         for i in gone:
             hik.delete_person(i)
             with self.lock:

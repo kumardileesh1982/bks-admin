@@ -44,9 +44,10 @@ def _qr(text: str) -> Response:
 
 def _person(p: dict) -> dict:
     v, o = p["verdict"], p["manual"]
-    return {"member_number": p["member_number"], "family_id": p["family_id"], "name": p["name"], "relation": p["relation"], "status": p["status"],
+    return {"key": p["id"], "member_number": p["member_number"], "family_id": p["family_id"], "name": p["name"], "relation": p["relation"], "status": p["status"],
             "paid_up_to": p["paid_up_to"], "plates": p["plates"], "allowed": v.allowed, "reason": v.reason, "until": v.until, "manual": v.manual,
             "manual_reason": o.reason if v.manual and o else None, "vip": p["vip"], "groups": p["groups"],
+            "code": p["code"] if p["code"] and len(p["code"]) <= CARD_MAX else None, "chip": p["chip"],
             "card": "none" if not p["code"] else "ok" if len(p["code"]) <= CARD_MAX else "old"}
 
 
@@ -193,10 +194,10 @@ def replace_card(body: Who, user: m.User = Depends(require("members.edit")), s: 
     """A lost card: the old QR stops working at once on the screens, and at the gates on the next update."""
     member, _, key = _target(s, body)
     if body.family_id is None:
-        s.merge(m.MemberCard(member_id=member.id, code=new_code("M"), printed_on=None))
+        s.merge(m.MemberCard(member_id=member.id, code=new_code("M"), printed_on=None, chip=None))
     else:
         f = s.get(m.FamilyMember, body.family_id)
-        f.code, f.printed_on = new_code("F"), None
+        f.code, f.printed_on, f.chip = new_code("F"), None, None
     audit(s, user.username, "member", member.id, "card_replaced", after=key)
     s.commit()
     return {"ok": True}
@@ -321,6 +322,23 @@ def _use_pass(p: m.EventPass, event: m.Event, test: bool) -> tuple[bool, str]:
 WHO = {"staff": "staff", "resident": "guest staying at BKS", "other": "added by the office"}
 
 
+CHIP_OWNERS = (m.MemberCard, m.FamilyMember, m.AccessPerson)
+
+
+def chip_owner(s: Session, number: str):
+    """Who holds this chip. A reader may show the same number with or without the zeros in front."""
+    if not number.isdigit() or len(number) < 7 or len(number) > 20:
+        return None
+    short = number.lstrip("0")
+    forms = {number, short, short.zfill(8), short.zfill(10)}
+    return next((x for t in CHIP_OWNERS if (x := s.scalar(select(t).where(t.chip.in_(forms)).limit(1)))), None)
+
+
+def _by_chip(s: Session, code: str) -> str:
+    x = chip_owner(s, code) if len(code) < 18 else None
+    return x.code if x else code
+
+
 def _extra(s: Session, x: m.AccessPerson, mode: str, groups: list[int]) -> tuple:
     v = person_verdict(x, today())
     stop = person_stop(x, mode, groups, vip_id(s)) if v.allowed else None
@@ -349,6 +367,9 @@ def check(body: Code, user: m.User = Depends(require("access.check")), s: Sessio
     who, ok, reason, photo, member_id, until = "Unknown", False, "QR or number plate not known", None, None, None
     is_plate = False
     card_ = s.scalar(select(m.MemberCard).where(m.MemberCard.code == code))
+    if not (device and device.kind == "anpr"):
+        code = _by_chip(s, code)
+        card_ = card_ or s.scalar(select(m.MemberCard).where(m.MemberCard.code == code))
     fam = None if card_ else s.scalar(select(m.FamilyMember).where(m.FamilyMember.code == code))
     p = None if card_ or fam else s.scalar(select(m.EventPass).where(m.EventPass.code == code).with_for_update())
     extra = None if card_ or fam or p else s.scalar(select(m.AccessPerson).where(m.AccessPerson.code == code))

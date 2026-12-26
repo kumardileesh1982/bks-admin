@@ -89,12 +89,12 @@ export async function waiversView(status = 'pending') {
 
 /* ---------- staff logins ---------- */
 export async function staffView() {
-  const [users, roles, P] = await Promise.all([api('/users'), api('/roles'), api('/permissions')]);
+  const [users, roles, P, desks] = await Promise.all([api('/users'), api('/roles'), api('/permissions'), api('/desks')]);
   const name = Object.fromEntries(P.perms.map(p => [p.code, p.name])), all = u => u.perms.includes('*');
   const place = u => u.title || (u.role === 'custom' ? '' : words(u.role));
   shell(`<div><h1>Staff logins</h1><div class="mu">Each person has one login. You tick what the person can see and do. Someone with two positions needs only one login.</div></div><div id="xe"></div>
     <section class="card"><div class="tabs" style="margin-bottom:10px"><button class="btn p" id="ua">Add a staff login</button></div><div class="scroll"><table><thead><tr><th>Name</th><th>Position</th><th>Can see and do</th><th>Login</th><th></th></tr></thead><tbody>${users.map(u => `<tr data-u="${u.id}"><td><b>${esc(u.full_name)}</b><div class="mu">${esc(u.username)}</div></td>
-      <td>${esc(place(u) || '-')}</td><td class="mu" style="max-width:380px">${all(u) ? 'Everything (admin)' : `${u.perms.length} permissions: ${u.perms.slice(0, 4).map(p => esc(name[p])).join(', ')}${u.perms.length > 4 ? ' and more' : ''}`}</td><td><span class="tag ${u.active ? 'ok' : 'er'}">${u.active ? 'On' : 'Off'}</span></td>
+      <td>${esc(place(u) || '-')}</td><td class="mu" style="max-width:380px">${all(u) ? 'Everything (admin)' : `${u.perms.length} permissions: ${u.perms.slice(0, 4).map(p => esc(name[p])).join(', ')}${u.perms.length > 4 ? ' and more' : ''}${u.desks ? `<br><b>Desks: ${Object.keys(u.desks).map(k => desks.find(d => String(d.id) === k)).filter(Boolean).map(d => esc(d.name)).join(', ') || 'none'}</b>` : ''}`}</td><td><span class="tag ${u.active ? 'ok' : 'er'}">${u.active ? 'On' : 'Off'}</span></td>
       <td><button class="btn s ed">Change</button>${u.username === me.username ? ' <span class="mu">You</span>' : ` <button class="btn s sw">${u.active ? 'Switch off' : 'Switch on'}</button> <button class="btn s rp">Reset password</button><div class="xp"></div>`}</td></tr>`).join('')}</tbody></table></div></section><div id="uf"></div>`);
   const form = u => {
     const self = u?.username === me.username, has = new Set(u?.perms || []), off = new Set(u?.cards_off || []);
@@ -103,18 +103,29 @@ export async function staffView() {
       ${self ? '<p class="mu">You cannot change your own permissions. Another admin can.</p>' : `<h2 style="margin-top:18px">Start from a ready list (optional)</h2><p class="mu">Press one or more. The ticks below are added, and you can change them.</p><div class="tabs">${roles.filter(r => !r.perms.includes('*')).map(r => `<button type="button" class="btn s" data-add="${r.role}">${words(r.role)}</button>`).join('')}<button type="button" class="btn s" id="uz">Clear all</button></div>
       <h2 style="margin-top:18px">What this person can see and do</h2><label class="opt"><input type="checkbox" id="u_all" ${has.has('*') ? 'checked' : ''}><span><b>Everything (admin)</b><div class="mu">Also staff logins, settings, import and export.</div></span></label>
       <div id="upl">${[...new Set(P.perms.map(p => p.group))].map(g => `<h3 style="margin:16px 0 4px;font-size:15px">${g}</h3><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:4px 18px">${P.perms.filter(p => p.group === g).map(p => `<label style="padding:6px 0"><input type="checkbox" class="pm" value="${p.code}" ${has.has(p.code) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>`).join('')}</div>`}
+      ${self ? '' : `<div id="udk"><h2 style="margin-top:18px">Desks for this person</h2><p class="mu">The person sees and collects only what is ticked. If you rename an item in Lists and forms, tick it here again.</p><label class="opt"><input type="checkbox" id="ud_all" ${u && !u.desks || !u ? 'checked' : ''}><b>All desks</b></label><div id="udl">${desks.map(d => { const mine = u?.desks ? u.desks[d.id] : null, on = u?.desks && String(d.id) in u.desks; return `<div class="udd" data-dk="${d.id}"><label><input type="checkbox" class="dw" ${on ? 'checked' : ''}> <b>${esc(d.name)}</b></label><div class="udi">${[...d.services, ...(d.config.custom ? ['*'] : [])].map(x => `<label><input type="checkbox" class="di_" value="${esc(x)}" ${!on || mine === null || mine.includes(x) ? 'checked' : ''}> ${x === '*' ? 'Custom item' : esc(x)}</label>`).join('')}</div></div>`; }).join('')}</div></div>`}
       <h2 style="margin-top:18px">Dashboard cards</h2><p class="mu">Only cards that fit the permissions can show.</p><div id="ucd" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 18px">${P.cards.map(c => `<label style="padding:6px 0" data-needs="${c.needs.join(' ')}"><input type="checkbox" class="cd" value="${c.code}" ${off.has(c.code) ? '' : 'checked'}> ${esc(c.name)}</label>`).join('')}</div>
       <div id="ux"></div><div class="tabs" style="margin-top:16px"><button class="btn p" id="us">Save</button><button class="btn" id="uc">Close</button></div>${u ? '' : '<div class="mu" style="margin-top:10px">The person must choose a new password at the first login.</div>'}</section>`;
     const ticked = () => (self ? u.perms : $('u_all').checked ? ['*'] : [...document.querySelectorAll('.pm:checked')].map(x => x.value));
     const sync = () => { if (!self) $('upl').hidden = $('u_all').checked; const now = ticked(); document.querySelectorAll('#ucd [data-needs]').forEach(l => { l.hidden = !now.includes('*') && !l.dataset.needs.split(' ').some(n => now.includes(n)); }); };
-    $('uf').onchange = sync; sync();
-    document.querySelectorAll('[data-add]').forEach(b => { b.onclick = () => { const r = roles.find(x => x.role === b.dataset.add); document.querySelectorAll('.pm').forEach(x => { if (r.perms.includes(x.value)) x.checked = true; }); if (!jf('ut').toLowerCase().includes(words(r.role).toLowerCase())) $('ut').value = [jf('ut'), words(r.role)].filter(Boolean).join(', '); sync(); }; });
-    if ($('uz')) $('uz').onclick = () => { document.querySelectorAll('.pm').forEach(x => { x.checked = false; }); sync(); };
+    $('uf').onchange = sync;
+    const desk = () => { if (self) return; const now = ticked(); $('udk').hidden = now.includes('*') || !now.some(x => x.startsWith('desks.')); $('udl').hidden = $('ud_all').checked; document.querySelectorAll('.udd').forEach(x => { x.querySelector('.udi').hidden = !x.querySelector('.dw').checked; }); };
+    $('uf').addEventListener('change', desk); sync(); desk();
+    const deskBody = () => {
+      if (self || $('udk').hidden) return {};
+      if ($('ud_all').checked) return u ? {all_desks: true} : {};
+      const list = [...document.querySelectorAll('.udd')].filter(x => x.querySelector('.dw').checked).map(x => { const all = [...x.querySelectorAll('.di_')], on = all.filter(i => i.checked).map(i => i.value); if (!on.length) throw new Error('Tick at least one item for each chosen desk'); return [x.dataset.dk, on.length === all.length ? null : on]; });
+      if (!list.length) throw new Error('Choose the desk of this person, or tick All desks');
+      return {desks: Object.fromEntries(list)};
+    };
+    document.querySelectorAll('[data-add]').forEach(b => { b.onclick = () => { const r = roles.find(x => x.role === b.dataset.add); document.querySelectorAll('.pm').forEach(x => { if (r.perms.includes(x.value)) x.checked = true; }); if (!jf('ut').toLowerCase().includes(words(r.role).toLowerCase())) $('ut').value = [jf('ut'), words(r.role)].filter(Boolean).join(', '); sync(); desk(); }; });
+    if ($('uz')) $('uz').onclick = () => { document.querySelectorAll('.pm').forEach(x => { x.checked = false; }); sync(); desk(); };
     $('uc').onclick = () => { $('uf').innerHTML = ''; };
     $('us').onclick = async () => {
       const body = {full_name: jf('un'), title: jf('ut'), cards_off: [...document.querySelectorAll('.cd:not(:checked)')].map(x => x.value), ...(self ? {} : {perms: ticked()})};
       try {
         if (!self && !body.perms.length) throw new Error('Tick at least one thing this person can do');
+        Object.assign(body, deskBody());
         await (u ? api('/users/' + u.id, {method: 'PATCH', body}) : api('/users', {method: 'POST', body: {...body, username: jf('uu'), temp_password: jf('up')}}));
         await staffView(); $('xe').innerHTML = `<div class="msg ok">${esc(body.full_name)} is saved.</div>`;
       } catch (e) { showError($('ux'), e); }

@@ -200,7 +200,7 @@ def person_link(x: m.AccessPerson) -> str:
 def _show(x: m.AccessPerson) -> dict:
     v = person_verdict(x, today())
     return {"id": x.id, "kind": x.kind, "kind_name": KINDS[x.kind], "name": x.name, "mobile": x.mobile, "detail": x.detail, "plates": x.plates, "start": x.start, "end": x.end, "always": x.always,
-            "groups": x.groups or [], "active": x.active, "allowed": v.allowed, "reason": v.reason, "link": person_link(x), "printed_on": x.printed_on, "by": x.created_by}
+            "groups": x.groups or [], "active": x.active, "allowed": v.allowed, "reason": v.reason, "link": person_link(x), "code": x.code, "chip": x.chip, "printed_on": x.printed_on, "by": x.created_by}
 
 
 @router.get("/access/persons")
@@ -251,7 +251,7 @@ def act(person_id: int, action: Literal["stop", "start", "new-card"], user: m.Us
     """Stop or start the access, or give a new card when the old one is lost."""
     x = _person(s, person_id)
     if action == "new-card":
-        x.code, x.printed_on = new_code("S"), None
+        x.code, x.printed_on, x.chip = new_code("S"), None, None
     else:
         x.active = action == "start"
     audit(s, user.username, "access_person", x.id, action.replace("-", "_"), after={"name": x.name})

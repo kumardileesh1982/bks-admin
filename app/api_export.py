@@ -125,7 +125,7 @@ def everything(user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
 
 @router.get("/photos.zip")
 def photos(user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
-    """The names fit the Bulk photo upload: 10245.jpg, 10245_associate.jpg. Family members are 10245_Name.jpg."""
+    """The names fit the Bulk photo upload: 10245.jpg. Family members are 10245_Name.jpg."""
     numbers = dict(s.execute(select(m.Member.id, m.Member.member_number)).all())
     family = dict(s.execute(select(m.FamilyMember.id, m.FamilyMember.name)).all())
     keys, path, used = s.execute(select(m.Photo.member_id, m.Photo.slot).order_by(m.Photo.member_id, m.Photo.slot)).all(), _file(".zip"), set()

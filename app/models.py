@@ -225,6 +225,7 @@ class User(Base):
     perms: Mapped[list | None] = mapped_column(JSON)  # what the admin ticked; empty: as the role
     shortcuts: Mapped[list | None] = mapped_column(JSON)  # own dashboard buttons: [{code, color}]
     cards_off: Mapped[list | None] = mapped_column(JSON)  # dashboard cards this person does not see
+    desks: Mapped[dict | None] = mapped_column(JSON)  # {desk id: null for all its items, or the list of items}; empty: every desk
 
 
 class Setting(Base):
@@ -246,6 +247,7 @@ class MemberCard(Base):
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), primary_key=True)
     code: Mapped[str] = mapped_column(String(40), unique=True)
     printed_on: Mapped[date | None] = mapped_column(Date)  # the plastic card with this code
+    chip: Mapped[str | None] = mapped_column(String(20))  # the number inside a contactless card, when the plastic card has a chip
 
 
 class MemberGroup(Base):
@@ -275,6 +277,7 @@ class AccessPerson(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     code: Mapped[str] = mapped_column(String(40), unique=True)
     printed_on: Mapped[date | None] = mapped_column(Date)
+    chip: Mapped[str | None] = mapped_column(String(20))
     photo: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     created_by: Mapped[str] = mapped_column(String(100))
 
@@ -439,6 +442,7 @@ class FamilyMember(Base):
     code: Mapped[str] = mapped_column(String(40), unique=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     printed_on: Mapped[date | None] = mapped_column(Date)  # the plastic card with this code
+    chip: Mapped[str | None] = mapped_column(String(20))  # the number inside a contactless card, when the plastic card has a chip
     cpr: Mapped[str | None] = mapped_column(String(20))
     mobile: Mapped[str | None] = mapped_column(String(20))
     whatsapp: Mapped[str | None] = mapped_column(String(20))
@@ -478,7 +482,7 @@ class LibraryGuest(Base):
 class Photo(Base):
     __tablename__ = "photos"
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), primary_key=True)
-    slot: Mapped[str] = mapped_column(String(20), primary_key=True)  # member, associate, family (one picture of all) or f<family id>
+    slot: Mapped[str] = mapped_column(String(20), primary_key=True)  # member, family (one picture of all) or f<family id>. "associate" is from an older version
     data: Mapped[bytes] = mapped_column(LargeBinary)
 
 

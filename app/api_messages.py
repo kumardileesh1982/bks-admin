@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from . import mailer, messaging as g, models as m, whatsapp
 from .api_members import get_member, today
-from .api_receipts import token as receipt_token
+from .api_receipts import may_open, token as receipt_token
 from .auth import require, require_any
 from .deps import SessionLocal, get_db
 from .groups import quiet
@@ -295,6 +295,7 @@ def send_receipt(no: str, body: One, request: Request, tasks: BackgroundTasks, u
     p = s.scalar(select(m.Payment).where(m.Payment.receipt_no == no))
     if p is None:
         raise HTTPException(404, "Receipt not found")
+    may_open(user, p)
     _remember_site(request, s)
     values, member, party = receipt_values(s, p)
     who = member or party

@@ -120,6 +120,13 @@ def _clean_perms(perms: list[str] | None) -> list[str] | None:
     return sorted(set(perms))
 
 
+def _clean_desks(s: Session, desks: dict[int, list[str] | None] | None) -> dict | None:
+    if desks is None:
+        return None
+    known = set(s.scalars(select(m.Desk.id).where(m.Desk.active)))
+    return {str(k): None if v is None else sorted({x[:200] for x in v})[:60] for k, v in desks.items() if k in known and v != []}
+
+
 class UserIn(BaseModel):
     username: str = Field(min_length=3, max_length=50)
     full_name: str = Field(min_length=2, max_length=200)
@@ -127,12 +134,13 @@ class UserIn(BaseModel):
     title: str | None = Field(None, max_length=100)
     perms: list[str] | None = None  # the ticked list; empty: as the role
     cards_off: list[str] | None = Field(None, max_length=50)
+    desks: dict[int, list[str] | None] | None = None  # empty: every desk
     temp_password: str = Field(min_length=10)
 
 
 @router.get("/users")
 def list_users(_: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
-    return [{"id": u.id, "username": u.username, "full_name": u.full_name, "role": u.role, "active": u.active, "title": u.title, "perms": sorted(perms_of(u)), "cards_off": u.cards_off, "own": u.perms is not None}
+    return [{"id": u.id, "username": u.username, "full_name": u.full_name, "role": u.role, "active": u.active, "title": u.title, "perms": sorted(perms_of(u)), "cards_off": u.cards_off, "desks": u.desks, "own": u.perms is not None}
             for u in s.scalars(select(m.User).order_by(m.User.username))]
 
 
@@ -144,7 +152,7 @@ def create_user(body: UserIn, admin: m.User = Depends(require("users.manage")), 
     if s.scalar(select(m.User).where(m.User.username == name)):
         raise HTTPException(409, "Username already used")
     u = m.User(username=name, full_name=body.full_name, role=body.role, password_hash=hash_password(body.temp_password),
-               must_change_password=True, title=body.title or None, perms=_clean_perms(body.perms), cards_off=body.cards_off)
+               must_change_password=True, title=body.title or None, perms=_clean_perms(body.perms), cards_off=body.cards_off, desks=_clean_desks(s, body.desks))
     s.add(u)
     s.flush()
     audit(s, admin.username, "user", u.id, "create", after={"username": name, "role": body.role, "title": u.title, "perms": u.perms})
@@ -159,6 +167,8 @@ class UserPatch(BaseModel):
     title: str | None = Field(None, max_length=100)
     perms: list[str] | None = None
     cards_off: list[str] | None = Field(None, max_length=50)
+    desks: dict[int, list[str] | None] | None = None
+    all_desks: bool = False
 
 
 @router.patch("/users/{user_id}")
@@ -170,7 +180,7 @@ def update_user(user_id: int, body: UserPatch, admin: m.User = Depends(require("
         raise HTTPException(422, "You cannot change your own role")
     if u.id == admin.id and body.perms is not None:
         raise HTTPException(422, "You cannot change your own permissions. Ask another admin.")
-    look = lambda: {"role": u.role, "active": u.active, "title": u.title, "perms": u.perms}
+    look = lambda: {"role": u.role, "active": u.active, "title": u.title, "perms": u.perms, "desks": u.desks}
     before = look()
     if body.full_name:
         u.full_name = body.full_name.strip()
@@ -178,6 +188,8 @@ def update_user(user_id: int, body: UserPatch, admin: m.User = Depends(require("
         u.title = body.title.strip() or None
     if body.cards_off is not None:
         u.cards_off = body.cards_off
+    if body.all_desks or body.desks is not None:
+        u.desks = None if body.all_desks else _clean_desks(s, body.desks)
     if body.role is not None:
         if body.role not in ROLES:
             raise HTTPException(422, "Unknown role")

@@ -1,6 +1,7 @@
 /* Access control: who may enter, gates and cameras, the entry log, and the gate check page. */
 import { act, api, can, date, download, esc, jf, route, shell, showError } from './app.js';
 import { groupTicks, ticked } from './groups.js';
+import { chipForm, spaced } from './chips.js';
 import { personsTab } from './persons.js';
 
 const $ = id => document.getElementById(id);
@@ -166,11 +167,13 @@ export async function memberAccess(number, box) {
   box.insertAdjacentHTML('afterbegin', `<section class="card" id="acc" style="margin-top:12px"><h2>Entry to the premises ${people[0]?.vip ? '<span class="tag wa">VIP</span>' : ''}</h2>${manage ? `<button class="btn s" id="vip">${people[0]?.vip ? 'Remove VIP' : 'Mark as VIP'}</button>` : ''}<div id="ae"></div>${people.map((p, i) => `<div class="row" style="flex-wrap:wrap"><span style="flex:1;min-width:160px"><b>${esc(p.name)}</b>
       <div class="mu">${esc(p.relation)}${p.plates.length ? ' · vehicles ' + p.plates.map(esc).join(', ') : ''}</div></span><span>${verdict(p)}</span>
       ${manage ? `<button class="btn s" data-set="${i}">Allow or block</button>${p.manual ? `<button class="btn s" data-end="${i}">End manual</button>` : ''}` : ''}${edit && p.card !== 'none' ? `<button class="btn s" data-card="${i}">Card lost</button>` : ''}
+      <div class="mu" style="flex-basis:100%">Card number (QR): ${p.code ? `<b>${spaced(p.code)}</b>` : 'no card yet'} · Chip number: ${p.chip ? `<b>${esc(p.chip)}</b>` : 'none'} ${manage || can('cards.print') ? `<button class="lnk" data-chip="${i}">${p.chip ? 'Change the chip number' : 'Add the chip number'}</button>` : ''}</div>
       <div class="mo" style="flex-basis:100%"></div></div>`).join('')}</section>`);
   const card = box.querySelector('#acc');
   const run = async (path, body) => { try { await post(path, body); route(); } catch (e) { showError(card.querySelector('#ae'), e); } };
   if (manage) card.querySelector('#vip').onclick = async () => { try { await api('/access/vip', {method: 'PUT', body: {member_number: number, vip: !people[0].vip}}); route(); } catch (e) { showError(card.querySelector('#ae'), e); } };
   const who = i => ({member_number: number, family_id: people[i].family_id});
+  card.querySelectorAll('[data-chip]').forEach(b => { b.onclick = () => { card.querySelectorAll('.mo').forEach(x => { x.innerHTML = ''; }); chipForm(b.closest('.row').querySelector('.mo'), people[b.dataset.chip].key, people[b.dataset.chip].chip, route); }; });
   card.querySelectorAll('[data-end]').forEach(b => { b.onclick = () => run('/access/override/clear', who(b.dataset.end)); });
   card.querySelectorAll('[data-card]').forEach(b => { b.onclick = () => { b.textContent = 'Press again: old card stops'; b.onclick = () => run('/access/cards/replace', who(b.dataset.card)); }; });
   card.querySelectorAll('[data-set]').forEach(b => { b.onclick = () => {
