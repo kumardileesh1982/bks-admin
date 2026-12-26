@@ -36,12 +36,13 @@ class Member(Base):
     proposed_by: Mapped[str | None] = mapped_column(String(200))
     seconded_by: Mapped[str | None] = mapped_column(String(200))
     date_joined: Mapped[date | None] = mapped_column(Date)
-    status: Mapped[str] = mapped_column(String(10), default="active")  # active, on_hold, left
+    status: Mapped[str] = mapped_column(String(10), default="active")  # active, on_hold, left, pending (new, waiting for approval), refused
     access_manual_until: Mapped[date | None] = mapped_column(Date)
     vip: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # may enter in the VIP mode
     date_of_wedding: Mapped[date | None] = mapped_column(Date)
     celebrate: Mapped[str | None] = mapped_column(String(5))  # MM-DD, when the birthday is celebrated on another day
     no_wishes: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # no birthday or wedding wishes, on screens or by message
+    groups: Mapped[list | None] = mapped_column(JSON)  # ids of MemberGroup. VIP is kept in the field vip
     extra: Mapped[dict | None] = mapped_column(JSON)  # family, emergency contacts, vehicles etc.
     subscriptions: Mapped[list["MemberSubscription"]] = relationship(back_populates="member")
 
@@ -244,6 +245,55 @@ class MemberCard(Base):
     __tablename__ = "member_cards"
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), primary_key=True)
     code: Mapped[str] = mapped_column(String(40), unique=True)
+    printed_on: Mapped[date | None] = mapped_column(Date)  # the plastic card with this code
+
+
+class MemberGroup(Base):
+    """VIP, Sponsor, ExCom, Contributor and others the admin adds. Used for entry and for messages."""
+    __tablename__ = "member_groups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str | None] = mapped_column(String(10), unique=True)  # "vip" for the one that is built in
+    name: Mapped[str] = mapped_column(String(50), unique=True)
+    color: Mapped[str] = mapped_column(String(10), default="grey")
+    no_email: Mapped[bool] = mapped_column(Boolean, default=False)  # no automatic or bulk messages
+    no_whatsapp: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class AccessPerson(Base):
+    """People who are not members but may enter: staff, guests who stay at BKS, and others. Added by hand."""
+    __tablename__ = "access_people"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))  # staff, resident, other
+    name: Mapped[str] = mapped_column(String(200))
+    mobile: Mapped[str | None] = mapped_column(String(30))
+    detail: Mapped[str | None] = mapped_column(String(200))  # the work, or the room and the host
+    plates: Mapped[str | None] = mapped_column(String(200))
+    start: Mapped[date] = mapped_column(Date)
+    end: Mapped[date | None] = mapped_column(Date)  # empty: until it is stopped
+    always: Mapped[bool] = mapped_column(Boolean, default=True)  # enters in every entry mode, also VIP only
+    groups: Mapped[list | None] = mapped_column(JSON)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    printed_on: Mapped[date | None] = mapped_column(Date)
+    photo: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    created_by: Mapped[str] = mapped_column(String(100))
+
+
+class Approval(Base):
+    """Something one person entered that another person must approve: a payment voucher or a new member.
+    Records without a row here never needed approval."""
+    __tablename__ = "approvals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))  # voucher, member
+    ref_id: Mapped[int] = mapped_column(Integer, index=True)
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending, approved, refused
+    asked_by: Mapped[str] = mapped_column(String(100))
+    asked_on: Mapped[date] = mapped_column(Date)
+    approver: Mapped[str | None] = mapped_column(String(100))  # username; empty: anyone who may approve
+    decided_by: Mapped[str | None] = mapped_column(String(100))
+    decided_on: Mapped[date | None] = mapped_column(Date)
+    note: Mapped[str | None] = mapped_column(String(300))
+    data: Mapped[dict | None] = mapped_column(JSON)  # what is done when it is approved, such as the joining fee
 
 
 class Event(Base):
@@ -313,6 +363,7 @@ class AccessDevice(Base):
     last_error: Mapped[str | None] = mapped_column(String(300))
     mode: Mapped[str] = mapped_column(String(20), default="members", server_default="members")  # who may enter here
     event_id: Mapped[int | None] = mapped_column(Integer)  # only registrations of this event count
+    groups: Mapped[list | None] = mapped_column(JSON)  # for the mode "groups"
     synced: Mapped[int | None] = mapped_column(Integer)  # people or plates now held by the device
 
 
@@ -387,6 +438,7 @@ class FamilyMember(Base):
     exception_reason: Mapped[str | None] = mapped_column(String(300))  # child aged 18 or over
     code: Mapped[str] = mapped_column(String(40), unique=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    printed_on: Mapped[date | None] = mapped_column(Date)  # the plastic card with this code
     cpr: Mapped[str | None] = mapped_column(String(20))
     mobile: Mapped[str | None] = mapped_column(String(20))
     whatsapp: Mapped[str | None] = mapped_column(String(20))

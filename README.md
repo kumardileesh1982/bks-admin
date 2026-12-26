@@ -71,3 +71,12 @@ With the BKS upload format, Import reads every filled sheet together and saves a
 
 ## Before the real start
 Import > **Start fresh, keep the members** clears test payments, settings, events and gates in the parts that are ticked. Members, family, photos, cards, subscriptions, paid-up-to dates, monthly fees, staff logins and books stay. It is switched off for ever by **Go live**.
+
+## Update 12
+- **Categories** (VIP, Sponsor, ExCom, Contributor, and any the admin adds in Lists and forms): `member_groups`, `members.groups`; VIP stays in `members.vip`. A category can be left out of automatic and bulk emails and WhatsApp (`groups.quiet`). Login codes and single messages sent by hand still go.
+- Entry mode **Only chosen categories** for each gate and for the gate check page, for example a vehicle gate only for VIP.
+- **Staff and guests** (`access_people`): people who are not members, with dates, vehicles, photo and an own card number that starts with 4. In every entry mode unless `always` is off.
+- **Approvals** (`approvals`, page `#/approvals`): a payment voucher, and a new member not added by a full admin, need another person. Before the approval a voucher is not counted and not sent to Tally; a member has the status `pending`, no subscription and no invoice. Both can be switched off in Settings. Records made before this update need no approval.
+- **Membership cards** (`#/cards`): CR80 cards at 300 dpi for a Zebra or any card printer; print, PDF or picture, front and back.
+- Card QR codes are now always normal QR codes. Before, the short number became a Micro QR, which phones and most readers cannot read. The number inside is the same.
+- Colourful dashboard (`board.js`).

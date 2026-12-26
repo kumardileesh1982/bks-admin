@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from . import mailer, models as m, whatsapp, wishes
 from .billing import ZERO
+from .groups import quiet
 from .reports import dues
 
 TEXTS = {
@@ -34,6 +35,7 @@ TEXTS = {
     "wedding": ("Wedding anniversary wishes", "Happy wedding anniversary from BKS", "Dear [name],\n\nHappy wedding anniversary to you and your family!\n\nBahrain Keraleeya Samajam"),
     "profile": ("Profile update reminder", "Please update your BKS details", "Dear [name],\n\nSome of your details are missing in our records:\n[missing]\n\nPlease send them to the BKS office, or visit us. Your membership number is [number].\n\nThank you.\nBahrain Keraleeya Samajam"),
 }
+BULK = ("due", "profile", "birthday", "wedding", "welcome")  # never sent to a category without messages. One message sent by hand still goes
 SETTINGS = {  # key: (label, default, lowest, highest)
     "msg_email_on": ("Email", "1", 0, 1), "msg_whatsapp_on": ("WhatsApp", "1", 0, 1), "msg_sms_on": ("SMS", "0", 0, 1),
     "msg_email_limit": ("Emails a day", "500", 1, 2000), "msg_whatsapp_limit": ("WhatsApp messages a day", "100", 1, 1000),
@@ -117,6 +119,7 @@ def send_whatsapp(s: Session, day: date, most: int = 20) -> int:
     wait = s.get(m.Setting, "wa_retry")
     if not whatsapp.ready() or not number(s, "msg_whatsapp_on") or wait and int(wait.value) > time.time():
         return 0
+    silent = quiet(s, "whatsapp")
     people, done, problem, room = None, 0, "", min(most, number(s, "msg_whatsapp_limit") - sent_today(s, "whatsapp", day))
     q = select(m.Message).where(m.Message.channel == "whatsapp", m.Message.status == "queued").order_by((m.Message.kind == "due").asc(), m.Message.id).limit(1)
     if number(s, "msg_pause"):
@@ -125,6 +128,10 @@ def send_whatsapp(s: Session, day: date, most: int = 20) -> int:
         x = s.scalar(q)
         if x is None:
             break
+        if x.kind in BULK and x.member_id in silent and not (x.kind == "due" and x.body):  # with a text: sent by hand to one person
+            x.status, x.note = "skipped", "This category gets no WhatsApp"
+            s.commit()
+            continue
         values = json.loads(x.body) if x.body else None
         if x.kind == "due" and values is None:
             people = owing(s, day) if people is None else people
@@ -176,10 +183,12 @@ def to_remind(s: Session, day: date, months: int) -> dict:
     ids = dict(s.execute(select(m.Member.member_number, m.Member.id)).all())
     since = day - timedelta(days=number(s, "msg_gap"))
     recent = set(s.scalars(select(m.Message.member_id).where(m.Message.kind == "due", (m.Message.status == "queued") | (m.Message.status == "sent") & (m.Message.sent_day > since))))
+    no_mail, no_wa = quiet(s, "email"), quiet(s, "whatsapp")  # categories without messages, such as VIP
     good = lambda e: re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", e)
-    return {"ready": [(ids[n], x["email"]) for n, x in people.items() if good(x["email"]) and ids[n] not in recent],
-            "no_email": [{"number": n, "name": x["name"], "mobile": x["mobile"], "due": f"{x['due']:.3f}"} for n, x in people.items() if not good(x["email"])],
-            "whatsapp": [(ids[n], x["mobile"]) for n, x in people.items() if phone(x["mobile"]) and ids[n] not in recent],
+    return {"ready": [(ids[n], x["email"]) for n, x in people.items() if good(x["email"]) and ids[n] not in recent and ids[n] not in no_mail],
+            "no_email": [{"number": n, "name": x["name"], "mobile": x["mobile"], "due": f"{x['due']:.3f}"} for n, x in people.items() if not good(x["email"]) and ids[n] not in no_wa],
+            "whatsapp": [(ids[n], x["mobile"]) for n, x in people.items() if phone(x["mobile"]) and ids[n] not in recent and ids[n] not in no_wa],
+            "quiet": sum(1 for n in people if ids[n] in no_mail | no_wa),
             "recent": sum(1 for n, x in people.items() if ids[n] in recent and good(x["email"]))}
 
 
@@ -204,12 +213,13 @@ def profile_ready(s: Session, day: date) -> list[tuple[m.Member, list[str]]]:
     """Active members with an email whose details are not complete, and who were not reminded lately."""
     since = day - timedelta(days=number(s, "msg_profile_gap"))
     recent = set(s.scalars(select(m.Message.member_id).where(m.Message.kind == "profile", (m.Message.status == "queued") | (m.Message.status == "sent") & (m.Message.sent_day > since))))
+    no_mail = quiet(s, "email")
     family: dict[int, list[str]] = {}
     for f in s.scalars(select(m.FamilyMember).where(m.FamilyMember.active, m.FamilyMember.date_of_birth.is_(None))):
         family.setdefault(f.member_id, []).append(f"Date of birth of {f.name}")
     out = []
     for x in s.scalars(select(m.Member).where(m.Member.status == "active", m.Member.email.is_not(None))):
-        if x.id in recent or not re.fullmatch(GOOD, (x.email or "").strip()):
+        if x.id in recent or x.id in no_mail or not re.fullmatch(GOOD, (x.email or "").strip()):
             continue
         missing = [label for k, label in DETAILS.items() if not (getattr(x, k, None) or (x.extra or {}).get(k))] + family.get(x.id, [])
         if missing:
@@ -247,8 +257,11 @@ def send_waiting(s: Session, day: date, most: int = 30) -> int:
     rows = s.scalars(q.order_by(m.Message.kind.in_(("due", "profile")).asc(), (m.Message.kind == "profile").asc(), m.Message.id).limit(room)).all()
     if not rows:
         return 0
-    todo, people = [], None
+    todo, people, silent = [], None, quiet(s, "email")
     for x in rows:
+        if x.kind in BULK and x.member_id in silent:  # put in the category after the message was prepared
+            x.status, x.note = "skipped", "This category gets no email"
+            continue
         if x.kind != "due":
             todo.append((x, x.subject, x.body))
             continue
@@ -309,17 +322,18 @@ def _wishes_automatic(s: Session, now: datetime):
     day, row = now.date(), s.get(m.Setting, "msg_wish_last")
     if now.hour < 8 or row and row.value == str(day):
         return
-    n = 0
+    n, no_mail, no_wa = 0, quiet(s, "email"), quiet(s, "whatsapp")
     for kind in ("birthday", "wedding"):
         email = number(s, f"msg_{kind}_on") and number(s, "msg_email_on") and mailer.ready()
         if not email and not number(s, "msg_wa_" + kind):
             continue
         for x, _ in wishes.find(s, kind, [day]):
             values = {"name": x.name, "number": x.member_number}
-            if email and re.fullmatch(GOOD, (x.email or "").strip()):
+            if email and x.id not in no_mail and re.fullmatch(GOOD, (x.email or "").strip()):
                 queue(s, kind, x.email.strip(), "automatic", x.id, day, *write(s, kind, values))
                 n += 1
-            n += queue_whatsapp(s, kind, x.whatsapp or x.mobile, values, "automatic", x.id, day)
+            if x.id not in no_wa:
+                n += queue_whatsapp(s, kind, x.whatsapp or x.mobile, values, "automatic", x.id, day)
     s.merge(m.Setting(key="msg_wish_last", value=str(day)))
     if n:
         s.add(m.AuditLog(who="automatic", entity="message", entity_id="0", action="wishes", after={"messages": n}))

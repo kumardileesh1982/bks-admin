@@ -11,14 +11,15 @@ from sqlalchemy.orm import Session
 
 from . import models as m
 from .access_rules import plates_of
-from .api_billing import Line, give_number, make_lines
 from .api_lists import BASE, OPTIONAL, values as list_values
 from .api_members import get_member, today
+from .api_approvals import ask, join, needed as must_ask
 from .api_messages import after_join
+from .groups import all_groups, put, vip_id
 from .auth import require
 from .deps import get_db
 from .permissions import allowed
-from .services import add_subscription, audit
+from .services import audit
 
 router = APIRouter()
 
@@ -131,6 +132,8 @@ def save(member_number: str, body: Details, user: m.User = Depends(require("memb
 
 
 class NewMember(Details):
+    approver: str | None = Field(None, max_length=100)  # username
+    groups: list[int] = Field([], max_length=30)
     joining_fee: Decimal | None = Field(None, gt=0, le=10000, decimal_places=3)
     joining_fee_vat: Literal[0, 10] | None = None
 
@@ -148,7 +151,7 @@ def _sponsor_member(s: Session, text: str, label: str) -> m.Member:
 
 @router.post("/members", status_code=201)
 def add(body: NewMember, request: Request, tasks: BackgroundTasks, user: m.User = Depends(require("members.edit")), s: Session = Depends(get_db)):
-    values = {k: v for k, v in body.model_dump(exclude={"joining_fee", "joining_fee_vat"}).items() if v not in (None, "")}
+    values = {k: v for k, v in body.model_dump(exclude={"joining_fee", "joining_fee_vat", "approver", "groups"}).items() if v not in (None, "")}
     needed = {**BASE, **{k: OPTIONAL[k] for k in list_values(s, "required") if k in OPTIONAL}}
     missing = [label for k, label in needed.items() if k not in values]
     if missing:
@@ -170,15 +173,23 @@ def add(body: NewMember, request: Request, tasks: BackgroundTasks, user: m.User 
         _check_vehicles(s, values["vehicles"])
     values.setdefault("date_joined", today())
     member = m.Member(member_number=number, extra={k: values.pop(k) for k in EXTRA if k in values}, **values)
+    if not set(body.groups) <= {g.id for g in all_groups(s)}:
+        raise HTTPException(422, "Unknown category")
+    put(member, body.groups, vip_id(s))
+    wait = must_ask(s, "member", user)
+    fee = {"fee": str(body.joining_fee), "vat": body.joining_fee_vat} if body.joining_fee else {}
+    if wait:
+        member.status = "pending"
     s.add(member)
     s.flush()
-    add_subscription(s, member, "membership", member.date_joined, user.username)
-    if body.joining_fee:
-        b = m.Bill(invoice_type="Joining fee", member_id=member.id, due_date=today(), created_by=user.username,
-                   **make_lines([Line(text="Joining fee", rate=body.joining_fee, vat_percent=body.joining_fee_vat)]))
-        s.add(b)
-        give_number(s, b, today())
-    audit(s, user.username, "member", member.id, "add", after={"member_number": number})
+    if wait:
+        ask(s, "member", member.id, user, body.approver, fee or None)
+        s.add(m.MemberStatusEvent(member_id=member.id, status="pending", from_date=today(), reason="New membership waiting for approval", created_by=user.username))
+    else:
+        join(s, member, fee, user.username)
+    audit(s, user.username, "member", member.id, "add", after={"member_number": number, "waiting": wait})
     s.commit()
+    if wait:
+        return {"member_number": number, "waiting": True}
     after_join(s, member, request, tasks, user.username)
-    return {"member_number": number}
+    return {"member_number": number, "waiting": False}

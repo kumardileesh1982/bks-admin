@@ -1,5 +1,7 @@
 /* Access control: who may enter, gates and cameras, the entry log, and the gate check page. */
 import { act, api, can, date, download, esc, jf, route, shell, showError } from './app.js';
+import { groupTicks, ticked } from './groups.js';
+import { personsTab } from './persons.js';
 
 const $ = id => document.getElementById(id);
 const time = at => new Date(at).toLocaleString('en-GB', {timeZone: 'Asia/Bahrain', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit'});
@@ -14,7 +16,7 @@ function verdict(p) {
 export async function accessView(tab = 'people', totals = false) {
   const r = await api('/access' + (totals ? '?totals=true' : ''));
   const manage = can('access.manage');
-  const names = {people: 'People', vehicles: 'Vehicles', mode: 'Entry mode', devices: 'Gates and cameras', log: 'Entry log'};
+  const names = {people: 'Members', persons: 'Staff and guests', vehicles: 'Vehicles', mode: 'Entry mode', devices: 'Gates and cameras', log: 'Entry log'};
   if (!names[tab]) tab = 'people';
   const g = r.gateway, linked = g.seen && Date.now() / 1000 - g.seen < 300;
   const real = r.devices.filter(d => !d.practice);
@@ -29,7 +31,7 @@ export async function accessView(tab = 'people', totals = false) {
     <div class="tabs">${Object.entries(names).map(([k, n]) => `<a class="btn ${k === tab ? 'p' : ''}" href="#/access/${k}">${n}</a>`).join('')}</div><div id="tab" style="display:flex;flex-direction:column;gap:20px"></div>`);
   if ($('tot')) $('tot').onclick = () => { $('tot').disabled = true; act(() => accessView(tab, true), async () => {}); };
   if ($('pc')) $('pc').onclick = () => act(() => post('/access/cards/prepare'), () => accessView(tab, true));
-  await ({people: () => peopleTab(false, r), vehicles: () => peopleTab(true, r), mode: () => modeTab(r), devices: () => devicesTab(r), log: () => logTab(r)})[tab]();
+  await ({people: () => peopleTab(false, r), persons: () => personsTab(), vehicles: () => peopleTab(true, r), mode: () => modeTab(r), devices: () => devicesTab(r), log: () => logTab(r)})[tab]();
 }
 
 function peopleTab(vehicles, r) {
@@ -66,14 +68,14 @@ async function modeTab(r) {
   const places = [{id: '', name: 'Main entrance (the gate check page)', ...x.screen}, ...r.devices.map(d => ({id: d.id, name: d.name, mode: d.mode, event_id: d.event_id}))];
   const pick = (list, now) => list.map(([v, n]) => `<option value="${v}" ${String(v) === String(now ?? '') ? 'selected' : ''}>${esc(n)}</option>`).join('');
   $('tab').innerHTML = `<section class="card"><h2>Who may enter</h2><div class="mu">The normal mode is Members only. For an event with guests, change the mode for that day and change it back afterwards. On hold and unpaid members never enter, in any mode. The guard can also choose an event on the gate check page, and then the rule of that event is used.</div>
-    ${places.map(p => `<div class="row" data-pl="${p.id}" style="flex-wrap:wrap"><b style="flex:1;min-width:200px">${esc(p.name)}</b><select class="md" aria-label="Entry mode of ${esc(p.name)}" style="width:auto" ${manage ? '' : 'disabled'}>${pick(x.modes.map(m => [m.code, m.name]), p.mode)}</select><select class="ev_" aria-label="Event for ${esc(p.name)}" style="width:auto;max-width:260px" ${manage ? '' : 'disabled'}>${pick([['', 'Registered for any event today'], ...x.coming.map(e => [e.id, `Only: ${e.name}, ${date(e.day)}`])], p.event_id)}</select>${manage ? '<button class="btn s sv">Save</button>' : ''}<div class="an" style="flex-basis:100%"></div></div>`).join('')}</section>
-    <section class="card"><h2>The five modes</h2><div class="row"><b>Members only</b><span class="mu">Members and their family, with their own card. No passes.</span></div><div class="row"><b>Registered guests and members</b><span class="mu">Members with their card, guests with an event pass.</span></div><div class="row"><b>Registered guests only</b><span class="mu">Only people registered for the event.</span></div><div class="row"><b>Registered members only</b><span class="mu">Only members who registered for the event.</span></div><div class="row"><b>VIP only</b><span class="mu">Members marked as VIP with their family, and event guests with a VIP pass. Mark a member on the member page, under Entry to the premises. Mark a guest in the event, under passes.</span></div></section>`;
+    ${places.map(p => `<div class="row" data-pl="${p.id}" style="flex-wrap:wrap"><b style="flex:1;min-width:200px">${esc(p.name)}</b><select class="md" aria-label="Entry mode of ${esc(p.name)}" style="width:auto" ${manage ? '' : 'disabled'}>${pick(x.modes.map(m => [m.code, m.name]), p.mode)}</select><select class="ev_" aria-label="Event for ${esc(p.name)}" style="width:auto;max-width:260px" ${manage ? '' : 'disabled'}>${pick([['', 'Registered for any event today'], ...x.coming.map(e => [e.id, `Only: ${e.name}, ${date(e.day)}`])], p.event_id)}</select><div class="mg_" hidden>${groupTicks(x.groups, p.groups)}</div>${manage ? '<button class="btn s sv">Save</button>' : ''}<div class="an" style="flex-basis:100%"></div></div>`).join('')}</section>
+    <section class="card"><h2>The six modes</h2><div class="row"><b>Members only</b><span class="mu">Members and their family, with their own card. No passes.</span></div><div class="row"><b>Registered guests and members</b><span class="mu">Members with their card, guests with an event pass.</span></div><div class="row"><b>Registered guests only</b><span class="mu">Only people registered for the event.</span></div><div class="row"><b>Registered members only</b><span class="mu">Only members who registered for the event.</span></div><div class="row"><b>VIP only</b><span class="mu">Members marked as VIP with their family, and event guests with a VIP pass. Mark a member on the member page, under Entry to the premises. Mark a guest in the event, under passes.</span></div><div class="row"><b>Only chosen categories</b><span class="mu">For example a parking gate only for VIP and ExCom. Tick the categories. The family enters like the member. Set the category on the member page, or for many people in Members.</span></div><div class="row"><b>Staff and guests</b><span class="mu">People added under Staff and guests enter in every mode, unless you switch that off for the person.</span></div></section>`;
   document.querySelectorAll('[data-pl]').forEach(box => {
-    const sync = () => { box.querySelector('.ev_').hidden = box.querySelector('.md').value === 'members'; };
+    const sync = () => { const v = box.querySelector('.md').value; box.querySelector('.ev_').hidden = ['members', 'groups'].includes(v); box.querySelector('.mg_').hidden = v !== 'groups'; };
     box.querySelector('.md').onchange = sync; sync();
     if (manage) box.querySelector('.sv').onclick = async () => {
       const mode = box.querySelector('.md').value, out = box.querySelector('.an');
-      try { await api('/access/mode', {method: 'PUT', body: {mode, event_id: mode === 'members' ? null : Number(box.querySelector('.ev_').value) || null, device_id: Number(box.dataset.pl) || null}}); out.innerHTML = '<div class="msg ok">Saved.</div>'; } catch (e) { showError(out, e); }
+      try { await api('/access/mode', {method: 'PUT', body: {mode, groups: ticked(box), event_id: ['members', 'groups'].includes(mode) ? null : Number(box.querySelector('.ev_').value) || null, device_id: Number(box.dataset.pl) || null}}); out.innerHTML = '<div class="msg ok">Saved.</div>'; } catch (e) { showError(out, e); }
     };
   });
 }

@@ -213,7 +213,7 @@ def card_for(s: Session, member: m.Member, family: m.FamilyMember | None) -> dic
                 break
         token = secrets.token_urlsafe(18)
         s.add(m.PrivilegeCode(code=code, token=token, member_id=member.id, family_id=family.id if family else None, expires=now + CODE_SECONDS))
-        out.update(code=code, qr=segno.make("BKSP:" + token).svg_data_uri(scale=8))
+        out.update(code=code, qr=segno.make_qr("BKSP:" + token).svg_data_uri(scale=8))
         posters = set(s.scalars(select(m.Picture.owner_id).where(m.Picture.kind == "offer")))
         out["offers"] = [{"id": o.id, "sponsor": p.name, "kind": KINDS[o.kind], "title": o.title, "terms": o.terms, "until": o.end_date, "claim": o.claim, "limits": limits(o),
                           "can_use": _left(s, o, member.id, family.id if family else None)[0], "poster": f"/public/pictures/offer/{o.id}" if o.id in posters else None}

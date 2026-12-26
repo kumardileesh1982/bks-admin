@@ -1,5 +1,6 @@
 /* Invoices, recurring charges, payers, other payments and vouchers. */
 import { api, can, download, esc, go, openReceipt, shell } from './app.js';
+import { approvalTag, approverField } from './approvals.js';
 import { openDialog } from './library.js';
 import { sendBox } from './messages.js';
 import { screenBar, showReceipt } from './screens.js';
@@ -284,13 +285,13 @@ function lineEditor(el, {G, people, rows = [], change = () => {}}) {
   };
 }
 export async function vouchersView() {
-  const make = can('vouchers.create'), [L, G] = await Promise.all([lists(), ledgers()]);
+  const make = can('vouchers.create'), [L, G, ask] = await Promise.all([lists(), ledgers(), can('vouchers.create') ? approverField('voucher', 'wap') : '']);
   let party = null, editor = null, kind = 'one';
   const about = `<datalist id="wal">${L.voucher_about.map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
-  shell(`<div class="lib"><h1>Payment vouchers</h1><p class="mu">For money paid out. The printed voucher has places for the signatures.</p>${about}${make ? `<section class="card"><h2>New voucher</h2>
+  shell(`<div class="lib"><h1>Payment vouchers</h1><p class="mu">For money paid out. The printed voucher has places for the signatures.${ask ? ' Another person approves each voucher. Until then it is not counted as paid and does not go to Tally.' : ''}</p>${about}${make ? `<section class="card"><h2>New voucher</h2>
       <div class="lbar" role="radiogroup" aria-label="Kind of voucher">${[['one', 'One payment'], ['many', 'Several bills, one person'], ['give', 'Cash to distribute']].map(([k, n]) => `<label><input type="radio" name="wk" value="${k}" ${k === 'one' ? 'checked' : ''}> ${n}</label>`).join('')}</div><p class="mu" id="wh"></p>
       <div class="fil">${field('wp', 'Pay to', '<input id="wp" placeholder="Choose or type the name">', true)}${field('wa', 'On account of', '<input id="wa" list="wal">', true)}${field('wm', 'Amount in BD', '<input id="wm" type="number" min="0" step="0.001" placeholder="0.000">', true)}${field('wl_', 'Ledger', `<select id="wl_">${ledgerOptions(G, null, 'As set for Tally', ['expense', 'other'])}</select>`)}${field('wr', 'Reference number (optional)')}</div>
-      <div id="wv" hidden></div><h2>Paid by</h2><div id="wt"></div><div id="wx"></div><button class="p" id="wg">Save voucher</button></section>` : ''}
+      <div id="wv" hidden></div><h2>Paid by</h2><div id="wt"></div>${ask ? `<div style="margin-top:14px">${ask}</div>` : ''}<div id="wx"></div><button class="p" id="wg">Save voucher</button></section>` : ''}
     <section class="card"><div class="fil">${field('wf', 'From', `<input id="wf" type="date" value="${today(-30)}">`)}${field('wz', 'To', `<input id="wz" type="date" value="${today()}">`)}${field('wq', 'Search')}</div><div id="wl"></div></section></div>`);
   let shown = [];
   const load = async () => {
@@ -299,7 +300,7 @@ export async function vouchersView() {
     shown = r.rows;
     const rest = v => Number(v.amount) - v.lines.reduce((a, x) => a + Number(x.amount), 0);
     const detail = v => (v.lines.length ? `<div class="mu">${v.lines.slice(0, 6).map(x => `${x.to ? esc(x.to) + ': ' : ''}${esc(x.about)}${x.bill ? `, bill ${esc(x.bill)}` : ''}, ${x.amount}`).join('<br>')}${v.lines.length > 6 ? `<br>and ${v.lines.length - 6} more` : ''}</div>` : '') + (v.distribute && !v.cancelled && rest(v) > 0.0005 ? `<span class="tag wa">${BD(rest(v))} not in the list yet</span>` : '');
-    $('wl').innerHTML = `<p><b>Paid out: ${BD(r.total)}</b></p>` + table(['Voucher', 'Date', 'Paid to', 'On account of', 'Amount', 'By', ''], r.rows.map(v => [`<b>${v.number}</b>`, D(v.day), esc(v.pay_to), esc(v.about) + detail(v), BD(v.amount), `${esc(v.method_text)}<div class="mu">${esc(v.by)}</div>`, v.cancelled ? `<span class="tag er">Cancelled</span><div class="mu">${esc(v.cancel_reason)}</div>` : `<div class="acts"><a class="btn s" target="_blank" rel="noopener" href="${esc(v.link)}">View / print</a>${make && v.distribute ? `<button data-who="${v.id}">Who received</button>` : ''}${make ? `<button class="x" data-c="${v.id}">Cancel</button>` : ''}</div>`]), 'No vouchers in these dates.');
+    $('wl').innerHTML = `<p><b>Paid out: ${BD(r.total)}</b>${Number(r.waiting) ? ` <span class="tag wa">${BD(r.waiting)} waiting for approval</span>` : ''}</p>` + table(['Voucher', 'Date', 'Paid to', 'On account of', 'Amount', 'By', ''], r.rows.map(v => [`<b>${v.number}</b>${v.approval && !v.cancelled ? '<br>' + approvalTag(v.approval) : ''}${v.approval?.can ? '<a class="btn s" href="#/approvals">Decide</a>' : ''}`, D(v.day), esc(v.pay_to), esc(v.about) + detail(v), BD(v.amount), `${esc(v.method_text)}<div class="mu">${esc(v.by)}</div>`, v.cancelled ? `<span class="tag er">Cancelled</span><div class="mu">${esc(v.cancel_reason)}</div>` : `<div class="acts"><a class="btn s" target="_blank" rel="noopener" href="${esc(v.link)}">View / print</a>${make && v.distribute ? `<button data-who="${v.id}">Who received</button>` : ''}${make ? `<button class="x" data-c="${v.id}">Cancel</button>` : ''}</div>`]), 'No vouchers in these dates.');
     document.querySelectorAll('[data-c]').forEach(b => { b.onclick = () => askReason('Cancel this voucher', 'It stays in the list as cancelled.', async reason => { await post(`/vouchers/${b.dataset.c}/cancel`, {reason}); load(); }); });
     document.querySelectorAll('[data-who]').forEach(b => { b.onclick = () => received(shown.find(v => v.id === Number(b.dataset.who))); });
   };
@@ -326,7 +327,7 @@ export async function vouchersView() {
   document.querySelectorAll('[name=wk]').forEach(x => { x.onchange = setKind; });
   $('wp').addEventListener('input', () => { party = null; });
   payerField($('wp'), (p, name) => { party = p.party_id; $('wp').value = name; }, {members: false});
-  const save = async force => { const v = await post('/vouchers', {pay_to: val('wp'), party_id: party, about: val('wa'), amount: val('wm'), parts: box.parts(), ledger_id: Number(val('wl_')) || null, reference: val('wr') || null, lines: editor ? editor.read() : [], distribute: kind === 'give', force}); await vouchersView(); $('wx').innerHTML = `<div class="msg ok">Voucher ${v.number} saved. <a target="_blank" rel="noopener" href="${esc(v.link)}">View / print</a></div>`; };
+  const save = async force => { const v = await post('/vouchers', {pay_to: val('wp'), party_id: party, about: val('wa'), amount: val('wm'), parts: box.parts(), ledger_id: Number(val('wl_')) || null, reference: val('wr') || null, lines: editor ? editor.read() : [], distribute: kind === 'give', approver: $('wap')?.value || null, force}); await vouchersView(); $('wx').innerHTML = `<div class="msg ok">Voucher ${v.number} saved${v.waiting ? ' and sent for approval' : ''}. <a target="_blank" rel="noopener" href="${esc(v.link)}">View / print</a></div>`; };
   $('wg').onclick = async () => {
     const e = await press($('wg'), 'wx', () => { if (!val('wp') || !val('wa') || !Number(val('wm'))) throw new Error('Fill in pay to, on account of and the amount'); return save(false); });
     if (e?.status === 409) { $('wx').insertAdjacentHTML('beforeend', '<button id="wo">Save anyway</button>'); $('wo').onclick = () => press($('wo'), 'wx', () => save(true)); }

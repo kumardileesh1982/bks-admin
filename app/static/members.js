@@ -1,17 +1,18 @@
 /* Member search: filters, select across pages, and Excel export with chosen columns. */
 import { api, bd, can, date, download, esc, shell, showError } from './app.js';
+import { groupMany, groups, groupTags } from './groups.js';
 import { openDialog } from './library.js';
 import { press } from './ui.js';
 
 const $ = id => document.getElementById(id);
 const words = r => (r[0].toUpperCase() + r.slice(1)).replaceAll('_', ' ');
-const TAG = {active: 'ok', on_hold: 'wa', left: 'er'};
+const TAG = {active: 'ok', on_hold: 'wa', left: 'er', pending: 'wa', refused: 'er'}, STATE = {pending: 'Waiting for approval', refused: 'Not approved'};
 const CHOICES = {
-  who: ['Category', [['member', 'Members'], ['associate', 'Associate members (all)'], ['spouse', 'Associate: spouse'], ['child', 'Associate: children'], ['all', 'Everyone']]],
-  status: ['Status', [['active', 'Active'], ['on_hold', 'On hold'], ['left', 'Left']]],
+  who: ['Member or associate', [['member', 'Members'], ['associate', 'Associate members (all)'], ['spouse', 'Associate: spouse'], ['child', 'Associate: children'], ['all', 'Everyone']]],
+  status: ['Status', [['active', 'Active'], ['pending', 'Waiting for approval'], ['on_hold', 'On hold'], ['left', 'Left'], ['refused', 'Not approved']]],
   dues: ['Dues', [['clear', 'Paid up to date'], ['due', 'Dues pending'], ['three', '3 months or more']]],
   has: ['Has', [['spouse', 'Spouse'], ['children', 'Children'], ['family', 'Any family member'], ['associate', 'Associate member'], ['vehicle', 'Vehicle'], ['photo', 'Photo']]],
-  missing: ['Missing', [['email', 'Email'], ['mobile', 'Mobile'], ['whatsapp', 'WhatsApp'], ['cpr', 'CPR'], ['date_of_birth', 'Date of birth'], ['photo', 'Photo'], ['card', 'QR card'], ['membership', 'Membership subscription']]],
+  missing: ['Missing', [['email', 'Email'], ['mobile', 'Mobile'], ['whatsapp', 'WhatsApp'], ['cpr', 'CPR'], ['date_of_birth', 'Date of birth'], ['photo', 'Photo'], ['card', 'QR card'], ['printed', 'Printed card'], ['membership', 'Membership subscription']]],
 };
 const RANGES = [['joined_from', 'Joined from', 'date'], ['joined_to', 'Joined to', 'date'], ['paid_from', 'Paid up to, from', 'date'], ['paid_to', 'Paid up to, to', 'date'], ['age_from', 'Age from', 'number'], ['age_to', 'Age to', 'number']];
 const SORTS = [['name', 'Name'], ['member_number', 'Member number'], ['company_name', 'Company'], ['paid_up_to', 'Paid up to'], ['amount_due', 'Amount due'], ['date_joined', 'Date joined'], ['status', 'Status']];
@@ -24,8 +25,8 @@ export function searchFor(q) { F = {who: 'member', q, sort: 'name', page: 0, pic
 export function forget() { searchFor(''); }
 
 export async function membersView() {
-  shell(`<div><h1>Members</h1><div class="mu">Choose Category to see spouses and children. They are associate members and have their own profiles.</div></div><div id="xe"></div><section class="card lib" id="mf">Loading...</section><section class="card lib" id="ml"></section>`);
-  const types = await api('/settings/subscriptions');
+  shell(`<div><h1>Members</h1><div class="mu">Choose Member or associate to see spouses and children. They are associate members and have their own profiles.</div></div><div id="xe"></div><section class="card lib" id="mf">Loading...</section><section class="card lib" id="ml"></section>`);
+  const [types, G] = await Promise.all([api('/settings/subscriptions'), groups()]);
   let cats = [];
   if (!$('mf')) return;
   let cat = {};
@@ -37,7 +38,7 @@ export async function membersView() {
   const drawFilters = () => {
     const more = cats.map(c => c.key), open = RANGES.some(([k]) => F[k]) || F.has || F.missing || Object.keys(F.pick).length || drawFilters.open;
     $('mf').innerHTML = `<div class="f" style="margin-bottom:14px"><label for="q">Name, member number, old number, mobile, email, company, family name or vehicle${can('members.edit') ? ', CPR' : ''}</label><input id="q" type="search" value="${esc(F.q)}" placeholder="Search" autofocus></div>
-      <div class="fil"><div class="f"><label for="f_who">Category</label><select id="f_who" data-f="who">${CHOICES.who[1].map(([v, n]) => `<option value="${v}" ${v === F.who ? 'selected' : ''}>${n}</option>`).join('')}</select></div>${simple('status')}${simple('dues')}<div class="f"><label for="f_subscription">Subscription</label><select id="f_subscription" data-f="subscription">${options(subs, F.subscription)}</select></div><div class="f"><label for="f_sort">Sort by</label><select id="f_sort">${SORTS.map(([v, t]) => `<option value="${v}" ${v === F.sort ? 'selected' : ''}>${t}</option>`).join('')}</select></div><div class="f"><label for="f_desc">Order</label><select id="f_desc"><option value="">A to Z, lowest first</option><option value="1" ${F.desc ? 'selected' : ''}>Z to A, highest first</option></select></div></div>
+      <div class="fil"><div class="f"><label for="f_who">Member or associate</label><select id="f_who" data-f="who">${CHOICES.who[1].map(([v, n]) => `<option value="${v}" ${v === F.who ? 'selected' : ''}>${n}</option>`).join('')}</select></div>${simple('status')}<div class="f"><label for="f_group">Category</label><select id="f_group" data-f="group">${options(G.map(g => [String(g.id), g.name]), F.group)}</select></div>${simple('dues')}<div class="f"><label for="f_subscription">Subscription</label><select id="f_subscription" data-f="subscription">${options(subs, F.subscription)}</select></div><div class="f"><label for="f_sort">Sort by</label><select id="f_sort">${SORTS.map(([v, t]) => `<option value="${v}" ${v === F.sort ? 'selected' : ''}>${t}</option>`).join('')}</select></div><div class="f"><label for="f_desc">Order</label><select id="f_desc"><option value="">A to Z, lowest first</option><option value="1" ${F.desc ? 'selected' : ''}>Z to A, highest first</option></select></div></div>
       <details id="fm" ${open ? 'open' : ''}><summary style="cursor:pointer;padding:6px 0;font-weight:600;color:var(--brand)">More filters</summary><div class="fil" style="margin-top:10px">${cats.length ? more.map(category).join('') : '<p class="mu">Loading the choices...</p>'}${simple('has')}${simple('missing')}
       ${RANGES.map(([k, n, t]) => `<div class="f"><label for="f_${k}">${n}</label><input id="f_${k}" data-f="${k}" type="${t}" ${t === 'number' ? 'min="0" max="120"' : ''} value="${esc(F[k])}"></div>`).join('')}</div></details><div class="lbar" style="margin:14px 0 0"><button class="p go" id="gs">Search</button><span class="mu">Type a word or choose a filter, then press Search.</span></div><div id="chips" class="lbar" style="margin:12px 0 0"></div>`;
     if (open && !cats.length) needCats();
@@ -58,6 +59,7 @@ export async function membersView() {
   const chips = () => {
     const out = [];
     for (const [k, [n, list]] of Object.entries(CHOICES)) if (F[k] && !(k === 'who' && F.who === 'member')) out.push([k, `${n}: ${list.find(x => x[0] === F[k])[1]}`]);
+    if (F.group) out.push(['group', G.find(g => String(g.id) === F.group)?.name || 'Category']);
     if (F.subscription) out.push(['subscription', subs.find(x => x[0] === F.subscription)?.[1] || F.subscription]);
     for (const [k, v] of Object.entries(F.pick)) out.push(['pick.' + k, `${cat[k]?.label || k}: ${v === '-' ? 'not filled' : v}`]);
     for (const [k, n, t] of RANGES) if (F[k]) out.push([k, `${n} ${t === 'date' ? date(F[k]) : F[k]}`]);
@@ -81,10 +83,10 @@ export async function membersView() {
     const here = r.rows.length && r.rows.every(x => chosen.has(x.key));
     const head = (k, n) => `<th aria-sort="${asked.sort === k ? asked.desc ? 'descending' : 'ascending' : 'none'}"><button type="button" class="lnk th" data-so="${k}">${n} <span aria-hidden="true">${asked.sort === k ? asked.desc ? '▼' : '▲' : '↕'}</span></button></th>`;
     $('ml').innerHTML = `<div class="lbar"><b>${r.total} ${r.total === 1 ? 'person' : 'people'}</b><span class="mu">Subscription dues: ${bd(r.amount_due)}</span><span class="sp mu">Press a heading to sort</span></div>
-      ${out ? `<div class="lbar"><button id="sa" ${r.total ? '' : 'disabled'}>Select all ${r.total} found</button><button class="x" id="sn" ${n ? '' : 'disabled'}>Clear selection</button><button class="p sp" id="ex" ${r.total || n ? '' : 'disabled'}>${n ? `Export selected (${n})` : `Export all ${r.total} found`}</button></div>` : ''}
+      ${out ? `<div class="lbar"><button id="sa" ${r.total ? '' : 'disabled'}>Select all ${r.total} found</button><button class="x" id="sn" ${n ? '' : 'disabled'}>Clear selection</button>${can('members.edit') ? `<button id="gm" ${n ? '' : 'disabled'}>Set category</button>` : ''}<button class="p sp" id="ex" ${r.total || n ? '' : 'disabled'}>${n ? `Export selected (${n})` : `Export all ${r.total} found`}</button></div>` : ''}
       ${r.rows.length ? `<div class="scroll"><table class="stack"><thead><tr>${out ? `<th><input type="checkbox" id="sp" aria-label="Select this page" ${here ? 'checked' : ''}></th>` : ''}${head('name', 'Name')}<th>Mobile</th>${head('company_name', 'Company')}<th>Subscriptions</th>${head('paid_up_to', 'Paid up to')}${head('amount_due', 'Dues')}${head('status', 'Status')}</tr></thead><tbody>
-      ${r.rows.map(x => `<tr>${out ? `<td data-l="Select"><input type="checkbox" data-m="${x.key}" aria-label="Select ${esc(x.name)}" ${chosen.has(x.key) ? 'checked' : ''}></td>` : ''}<td data-l="Name"><a href="${x.family_id ? '#/person/' + x.family_id : '#/member/' + encodeURIComponent(x.member_number)}"><b>${esc(x.name)}</b></a><div class="mu">${x.family_id ? `${x.category.includes('spouse') ? 'Spouse' : 'Child'} of ${esc(x.main_member)}, ` : ''}${esc(x.member_number)}${x.old_member_number ? ' · old ' + esc(x.old_member_number) : ''}</div></td>
-      <td data-l="Mobile">${esc(x.mobile || '-')}</td><td data-l="Company">${esc(x.company_name || '-')}</td><td data-l="Subscriptions">${x.subscriptions.map(esc).join(', ') || '-'}</td><td data-l="Paid up to">${date(x.paid_up_to)}</td><td data-l="Dues">${x.months_due ? `<b>${bd(x.amount_due)}</b><div class="mu">${x.months_due} ${x.months_due === 1 ? 'month' : 'months'}</div>` : '-'}</td><td data-l="Status"><span class="tag ${TAG[x.status]}">${words(x.status)}</span></td></tr>`).join('')}</tbody></table></div>` : '<p class="mu">No member found. Remove a filter to see more.</p>'}
+      ${r.rows.map(x => `<tr>${out ? `<td data-l="Select"><input type="checkbox" data-m="${x.key}" aria-label="Select ${esc(x.name)}" ${chosen.has(x.key) ? 'checked' : ''}></td>` : ''}<td data-l="Name"><a href="${x.family_id ? '#/person/' + x.family_id : '#/member/' + encodeURIComponent(x.member_number)}"><b>${esc(x.name)}</b></a><div class="mu">${x.family_id ? `${x.category.includes('spouse') ? 'Spouse' : 'Child'} of ${esc(x.main_member)}, ` : ''}${esc(x.member_number)}${x.old_member_number ? ' · old ' + esc(x.old_member_number) : ''}</div>${groupTags(x.group_ids, G)}</td>
+      <td data-l="Mobile">${esc(x.mobile || '-')}</td><td data-l="Company">${esc(x.company_name || '-')}</td><td data-l="Subscriptions">${x.subscriptions.map(esc).join(', ') || '-'}</td><td data-l="Paid up to">${date(x.paid_up_to)}</td><td data-l="Dues">${x.months_due ? `<b>${bd(x.amount_due)}</b><div class="mu">${x.months_due} ${x.months_due === 1 ? 'month' : 'months'}</div>` : '-'}</td><td data-l="Status"><span class="tag ${TAG[x.status]}">${STATE[x.status] || words(x.status)}</span></td></tr>`).join('')}</tbody></table></div>` : '<p class="mu">No member found. Remove a filter to see more.</p>'}
       <div class="lbar" style="margin:14px 0 0"><span class="mu">Page ${asked.page + 1} of ${last}</span><button class="sp" id="pa" ${asked.page ? '' : 'disabled'}>Previous</button><button id="pz" ${asked.page < last - 1 ? '' : 'disabled'}>Next</button></div>`;
     $('ml').querySelectorAll('[data-so]').forEach(b => { b.onclick = () => { const k = b.dataset.so; asked.desc = asked.sort === k ? !asked.desc : DOWN.has(k); asked.sort = k; asked.page = 0; F.sort = k; F.desc = asked.desc; $('f_sort').value = k; $('f_desc').value = F.desc ? '1' : ''; load(); }; });
     const turnTo = d => { asked.page += d; load().then(() => $('ml')?.scrollIntoView()); };
@@ -95,6 +97,7 @@ export async function membersView() {
     $('sn').onclick = () => mark([...chosen], false);
     if ($('sp')) $('sp').onchange = e => mark(r.rows.map(x => x.key), e.target.checked);
     $('ml').querySelectorAll('[data-m]').forEach(b => { b.onchange = () => { mark([b.dataset.m], b.checked); $('ml').querySelector(`[data-m="${CSS.escape(b.dataset.m)}"]`)?.focus(); }; });
+    if ($('gm')) $('gm').onclick = () => groupMany([...chosen], G, async n => { await load(); $('xe').innerHTML = `<div class="msg ok">${n} member${n === 1 ? '' : 's'} changed.</div>`; });
     $('ex').onclick = () => exportWindow(n ? [...chosen] : r.keys).catch(e => showError($('xe'), e));
   };
   drawFilters(); chips();

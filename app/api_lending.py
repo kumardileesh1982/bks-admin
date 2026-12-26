@@ -9,6 +9,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import mailer, models as m
+from .access_rules import STATUS
 from .api_access import _utc, excel
 from .api_library import _setting
 from .api_members import today
@@ -267,7 +268,7 @@ def _save_receipt(s: Session, kind: str, body: Borrower, day: date, lines: list[
 def issue(body: Issue, user: m.User = Depends(DESK), s: Session = Depends(get_db)):
     x = _borrower(s, body.guest, body.id, lock=True)
     if not body.guest and x.status != "active":
-        raise HTTPException(409, "This membership is on hold. Books cannot be issued." if x.status == "on_hold" else "This member has left. Books cannot be issued.")
+        raise HTTPException(409, STATUS.get(x.status, "This member is not active") + ". Books cannot be issued.")
     day = body.issued_on or today()
     due = body.due_on or day + timedelta(days=int(_setting(s, "library_days", "14")))
     if day > today() or due < day:

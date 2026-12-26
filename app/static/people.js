@@ -1,5 +1,7 @@
 /* Add member (full form), the profile of a spouse or child, and the lists the admin sets up. */
 import { api, can, date, esc, go, route, shell, showError } from './app.js';
+import { approverField } from './approvals.js';
+import { groupSettings, groupTicks, groups, ticked } from './groups.js';
 import { $, BD, D, field, findMembers, jpeg, lists, options, post, press, put, suggest, sure, table, today, val, vat, words } from './ui.js';
 
 const BLOOD = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
@@ -11,6 +13,7 @@ const text = (id, now, type = 'text') => `<input id="${id}" type="${type}" value
 
 /* ---------- add member ---------- */
 export async function addMemberView() {
+  const [ask, G] = await Promise.all([approverField('member', 'mapr'), groups()]);
   const L = await lists(), need = k => L.required.includes(k), f = (k, label, input) => field(k, label, input || text(k), need(k));
   shell(`<div class="lib"><h1>Add member</h1><p class="mu">Fields with <span class="need">*</span> are required. ${can('users.manage') ? 'You choose them in <a href="#/lists">Lists and forms</a>.' : 'The admin chooses them.'}</p><form id="nf" novalidate>
     <section class="card"><h2>1. Personal</h2><div class="fil">${f('name', 'Full name')}${f('title', 'Title', pickOne('title', L.title))}${f('cpr', 'CPR number')}${f('date_of_birth', 'Date of birth', dateBox('date_of_birth', '', `max="${today()}"`))}
@@ -22,8 +25,9 @@ export async function addMemberView() {
       <div class="f" data-field="interests"><span class="l">Interests${need('interests') ? ' <span class="need">*</span>' : ''}</span><div class="lbar" style="margin:0">${L.interests.map(v => `<label><input type="checkbox" class="int" value="${esc(v)}">${esc(v)}</label>`).join('') || '<span class="mu">No interests in the list</span>'}</div></div></section>
     <section class="card"><h2>4. Proposed and seconded</h2><p class="mu">Type a name or number and choose the member from the list. They must be two different active members.</p><div class="fil">${f('proposed_by', 'Proposed by')}${f('seconded_by', 'Seconded by')}</div></section>
     <section class="card"><h2>5. Joining</h2><div class="fil">${field('date_joined', 'Date joined', dateBox('date_joined', today()))}${field('member_number', 'Member number', '<input id="member_number" placeholder="Empty: next number">')}
-      ${field('joining_fee', 'Joining fee in BD, before VAT (if any)', '<input id="joining_fee" type="number" min="0" step="0.001" placeholder="0.000">')}${field('joining_fee_vat', 'VAT on the joining fee', vat('joining_fee_vat'))}</div><p class="mu">Membership starts from the date joined. A joining fee becomes an invoice for the member.</p></section>
-    <div id="ne"></div><div class="lbar"><button class="p go" id="ns">Add member</button>${can('payments.receive') ? '<button type="button" id="np">Add and receive payment</button>' : ''}</div></form></div>`);
+      ${field('joining_fee', 'Joining fee in BD, before VAT (if any)', '<input id="joining_fee" type="number" min="0" step="0.001" placeholder="0.000">')}${field('joining_fee_vat', 'VAT on the joining fee', vat('joining_fee_vat'))}</div><p class="mu">Membership starts from the date joined. A joining fee becomes an invoice for the member.</p><h2>Categories</h2><div id="mgr">${groupTicks(G)}</div></section>
+    ${ask ? `<section class="card"><h2>6. Approval</h2><p class="mu">Another person must approve a new member. Until then the member cannot pay, enter or log in.</p>${ask}</section>` : ''}
+    <div id="ne"></div><div class="lbar"><button class="p go" id="ns">Add member</button>${can('payments.receive') && !ask ? '<button type="button" id="np">Add and receive payment</button>' : ''}</div></form></div>`);
   $('same').onchange = () => { $('whatsapp').disabled = $('same').checked; if ($('same').checked) $('whatsapp').value = $('mobile').value; };
   $('mobile').oninput = () => { if ($('same').checked) $('whatsapp').value = $('mobile').value; };
   for (const k of ['proposed_by', 'seconded_by']) suggest($(k), async q => (await findMembers(q, true)).map(m => ({text: m.name, small: 'Member ' + m.member_number, pick: () => { $(k).value = `${m.name} (${m.member_number})`; }})));
@@ -35,6 +39,7 @@ export async function addMemberView() {
     const missing = L.required.filter(k => !body[k]);
     missing.forEach(k => document.querySelector(`[data-field="${k}"]`)?.classList.add('bad'));
     if (missing.length) { document.querySelector('.bad input, .bad select')?.focus(); throw new Error(`Please fill in the ${missing.length} marked ${missing.length === 1 ? 'field' : 'fields'}.`); }
+    body.approver = $('mapr')?.value || null; body.groups = ticked($('mgr'));
     const r = await post('/members', body);
     go(`#/${then}/${encodeURIComponent(r.member_number)}`);
   };
@@ -110,7 +115,9 @@ export async function listsView() {
     <section class="card"><h2>Required when adding a member</h2><p class="mu">Always required: ${r.required.always.map(esc).join(', ')}.</p><div class="cols" id="rq">${r.required.choice.map(c => `<label><input type="checkbox" value="${c.key}" ${c.on ? 'checked' : ''}>${esc(c.label)}</label>`).join('')}</div><button class="p" id="rs">Save</button><div id="re"></div></section>
     <section class="card"><h2>Desks and their payment windows</h2><p class="mu">The name and the amount are always asked. Choose what else each desk asks. Desk payments are only to keep track. They are not sent to the accounts or Tally.</p>${desks.map(d => deskCard(d)).join('')}
       <div class="fil"><div class="f"><label for="nn">New desk</label><input id="nn"></div><div class="f"><label for="nv">Items, one on each line</label><textarea id="nv" rows="3"></textarea></div><button class="p" id="na">Add desk</button></div><div id="dx"></div></section>
+    <section class="card" id="grs">Loading...</section>
     <div class="stats">${r.lists.map(l => `<section class="card" data-list="${l.kind}" style="margin:0"><h2>${esc(l.label)}</h2><textarea rows="7" aria-label="${esc(l.label)}">${esc(l.values.join('\n'))}</textarea><button style="margin-top:10px">Save</button><div class="er_"></div></section>`).join('')}</div></div>`);
+  groupSettings($('grs')).catch(e => showError($('grs'), e));
   const rows = t => t.value.split('\n').map(v => v.trim()).filter(Boolean);
   const saved = el => { el.innerHTML = '<div class="msg ok" style="margin:10px 0 0">Saved.</div>'; };
   $('rs').onclick = () => press($('rs'), 're', async () => { await put('/settings/lists/required', {values: [...document.querySelectorAll('#rq input:checked')].map(i => i.value)}); saved($('re')); });

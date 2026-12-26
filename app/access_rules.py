@@ -5,8 +5,10 @@ The screens, the QR check, the door devices and the number plate cameras all use
 2. A manual allow or block by staff, until its end date.
 3. Otherwise the membership must be paid, counting the grace days.
 4. Family follows the member. A child's card also stops after the age limit (25, a setting).
-5. The entry mode of a door or an event decides whether members, registered guests, only registered people or only VIPs may enter.
+5. The entry mode of a door or an event decides whether members, registered guests, only registered people, only VIPs or only chosen categories may enter.
    A VIP is a member (with the family) or an event guest marked as VIP by staff. The normal mode is Members only.
+6. Staff, guests who stay at BKS and others are added by hand (AccessPerson). They enter in every mode when "always" is on,
+   otherwise like a member; with their own dates and never by dues.
 """
 from __future__ import annotations
 
@@ -18,13 +20,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import models as m
+from .groups import of, vip_id
 from .reports import paid_dates
 
 CHILD_AGE = 25
 CARD_MAX = 20  # longest card number a Hikvision reader keeps
 
 
-MODES = {"members": "Members only", "guests_members": "Registered guests and members", "guests": "Registered guests only", "reg_members": "Registered members only", "vip": "VIP only"}
+MODES = {"members": "Members only", "guests_members": "Registered guests and members", "guests": "Registered guests only", "reg_members": "Registered members only", "vip": "VIP only", "groups": "Only chosen categories"}
+NO_END = date(2037, 12, 31)  # the last day a Hikvision device knows
+STATUS = {"on_hold": "Member is on hold", "left": "Member has left", "pending": "New membership is waiting for approval", "refused": "Membership was not approved"}
 
 
 @dataclass
@@ -37,7 +42,7 @@ class Verdict:
 
 def member_verdict(status: str, manual, paid_to: date | None, grace: int, today: date) -> Verdict:
     if status != "active":
-        return Verdict(False, "Member is on hold" if status == "on_hold" else "Member has left")
+        return Verdict(False, STATUS.get(status, "Member has left"))
     end = paid_to + timedelta(days=grace) if paid_to else None
     if manual and manual.until >= today:
         if manual.allow:
@@ -83,8 +88,30 @@ def clean_plate(text) -> str:
 
 
 def plates_of(extra: dict | None) -> list[str]:
-    found = (clean_plate(p) for p in re.split(r"[,;/\n]", str((extra or {}).get("vehicles") or "")))
-    return list(dict.fromkeys(p for p in found if p))
+    return split_plates((extra or {}).get("vehicles"))
+
+
+def split_plates(text) -> list[str]:
+    return list(dict.fromkeys(p for p in map(clean_plate, re.split(r"[,;/\n]", str(text or ""))) if p))
+
+
+def person_verdict(x: m.AccessPerson, today: date) -> Verdict:
+    """Staff, guests who stay at BKS, and others added by hand."""
+    if not x.active:
+        return Verdict(False, "Access is stopped")
+    if x.start > today:
+        return Verdict(False, f"Access starts on {x.start:%d/%m/%Y}")
+    if x.end and x.end < today:
+        return Verdict(False, f"Access ended on {x.end:%d/%m/%Y}")
+    return Verdict(True, "OK", x.end or NO_END)
+
+
+def person_stop(x: m.AccessPerson, mode: str, groups: list[int], vip_: int | None) -> str | None:
+    """Why the entry mode stops this person, or nothing."""
+    mine = set(x.groups or [])
+    if x.always or mode in ("open", "members", "guests_members") or mode == "vip" and vip_ in mine or mode == "groups" and mine & set(groups):
+        return None
+    return "VIP only" if mode == "vip" else "Not in the categories for this gate" if mode == "groups" else "Not registered for this event"
 
 
 def grace_days(s: Session) -> int:
@@ -100,7 +127,7 @@ def everyone(s: Session, today: date, member_id: int | None = None, only: list[i
     manual = {o.member_id: o for o in s.scalars(select(m.AccessOverride))}
     fam_manual = {o.family_id: o for o in s.scalars(select(m.FamilyOverride))}
     cards = dict(s.execute(select(m.MemberCard.member_id, m.MemberCard.code)).all())
-    q = select(m.Member.id, m.Member.member_number, m.Member.name, m.Member.status, m.Member.mobile, m.Member.extra, m.Member.vip).order_by(m.Member.name)
+    q = select(m.Member.id, m.Member.member_number, m.Member.name, m.Member.status, m.Member.mobile, m.Member.extra, m.Member.vip, m.Member.groups).order_by(m.Member.name)
     fq = select(m.FamilyMember).where(m.FamilyMember.active)
     if member_id is not None:
         q, fq = q.where(m.Member.id == member_id), fq.where(m.FamilyMember.member_id == member_id)
@@ -109,10 +136,10 @@ def everyone(s: Session, today: date, member_id: int | None = None, only: list[i
     family: dict[int, list] = {}
     for f in s.scalars(fq):
         family.setdefault(f.member_id, []).append(f)
-    out = []
+    out, vip_ = [], vip_id(s)
     for r in s.execute(q):
         v = member_verdict(r.status, manual.get(r.id), paid.get(r.id), grace, today)
-        base = {"member_id": r.id, "member_number": r.member_number, "status": r.status, "mobile": r.mobile, "paid_up_to": paid.get(r.id), "vip": r.vip}
+        base = {"member_id": r.id, "member_number": r.member_number, "status": r.status, "mobile": r.mobile, "paid_up_to": paid.get(r.id), "vip": r.vip, "groups": of(r.vip, r.groups, vip_)}
         plates = plates_of(r.extra)
         out.append({**base, "id": f"M{r.id}", "family_id": None, "name": r.name, "relation": "member", "code": cards.get(r.id),
                     "plates": plates, "verdict": v, "manual": manual.get(r.id)})
@@ -128,17 +155,18 @@ def registered(s: Session, day: date, event_id: int | None = None) -> list[tuple
     return s.execute(q.where(m.Event.id == event_id) if event_id else q).all()
 
 
-def gate_list(s: Session, today: date, mode: str = "members", event_id: int | None = None, rows: list[dict] | None = None) -> tuple[list[dict], dict[str, dict]]:
+def gate_list(s: Session, today: date, mode: str = "members", event_id: int | None = None, rows: list[dict] | None = None,
+              groups: list[int] | None = None) -> tuple[list[dict], dict[str, dict]]:
     """What a door holds in its entry mode: people with a card who may enter, and number plates."""
-    people, plates = [], {}
-    passes = {p.id: (p, e) for d in (today, today + timedelta(days=1)) for p, e in registered(s, d, event_id) if mode != "vip" or p.vip}
+    people, plates, chosen, vip_ = [], {}, set(groups or []), vip_id(s)
+    passes = {p.id: (p, e) for d in (today, today + timedelta(days=1)) for p, e in registered(s, d, event_id) if mode not in ("vip", "groups") or p.vip and (mode == "vip" or vip_ in chosen)}
     members = {p.member_id for p, e in passes.values() if p.member_id}
     for p in (everyone(s, today) if rows is None else rows) if mode != "guests" or members else []:
         v = p["verdict"]
-        if not v.allowed or mode in ("guests", "reg_members") and p["member_id"] not in members or mode == "vip" and not p["vip"] and p["member_id"] not in members:
+        if not v.allowed or mode in ("guests", "reg_members") and p["member_id"] not in members or (mode == "vip" and not p["vip"] or mode == "groups" and not chosen & set(p["groups"])) and p["member_id"] not in members:
             continue
         end = str(v.until)
-        if mode in ("guests", "reg_members") or mode == "vip" and not p["vip"]:  # only until the event is over
+        if mode in ("guests", "reg_members") or mode == "vip" and not p["vip"] or mode == "groups" and not chosen & set(p["groups"]):  # only until the event is over
             end = min(end, max(str(e.end_day) for q, e in passes.values() if q.member_id == p["member_id"]))
         if p["code"] and len(p["code"]) <= CARD_MAX:
             people.append({"id": p["id"], "name": p["name"][:32], "card": p["code"], "begin": "2020-01-01", "end": end, "times": 0})
@@ -150,4 +178,12 @@ def gate_list(s: Session, today: date, mode: str = "members", event_id: int | No
             continue
         if len(p.code) <= CARD_MAX and (e.reentry or not p.used):
             people.append({"id": f"E{p.id}", "name": p.name[:32], "card": p.code, "begin": str(e.day), "end": str(e.end_day), "times": 0 if e.reentry else p.persons})
+    for x in s.scalars(select(m.AccessPerson).where(m.AccessPerson.active, m.AccessPerson.start <= today + timedelta(days=1))):
+        if x.end and x.end < today or person_stop(x, mode, groups or [], vip_):
+            continue
+        end = str(x.end or NO_END)
+        people.append({"id": f"S{x.id}", "name": x.name[:32], "card": x.code, "begin": str(x.start), "end": end, "times": 0})
+        for plate in split_plates(x.plates) if x.start <= today else []:
+            if plate not in plates or plates[plate]["end"] < end:
+                plates[plate] = {"end": end, "who": x.name[:200], "member_id": None}
     return people, plates

@@ -9,11 +9,12 @@ from typing import Literal
 import segno
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from . import models as m
 from .api_access import excel
+from .api_approvals import ask, find as approval_of, names as full_names, needed, state
 from .api_ledgers import check
 from .api_members import get_member, today
 from .auth import require, require_any
@@ -485,6 +486,7 @@ class VoucherIn(BaseModel):
     reference: str | None = Field(None, max_length=100)
     lines: list[VoucherLine] = Field([], max_length=100)
     distribute: bool = False  # cash given to one person, who pays it to others
+    approver: str | None = Field(None, max_length=100)  # username
     force: bool = False
 
 
@@ -496,28 +498,35 @@ def add_voucher(body: VoucherIn, user: m.User = Depends(require("vouchers.create
     if body.party_id:
         _get(s, m.Party, body.party_id, "payer")
     day = today()
+    refused = select(m.Approval.ref_id).where(m.Approval.kind == "voucher", m.Approval.status == "refused")
     if not body.force and s.scalar(select(m.Voucher.id).where(m.Voucher.paid_on == day, m.Voucher.amount == body.amount, m.Voucher.pay_to == body.pay_to,
-                                                              m.Voucher.cancelled.is_(False)).limit(1)):
+                                                              m.Voucher.cancelled.is_(False), m.Voucher.id.not_in(refused)).limit(1)):
         raise HTTPException(409, "The same voucher is already saved today")
-    v = m.Voucher(number=next_number(s, m.Voucher.number, "PV", day), paid_on=day, created_by=user.username, **body.model_dump(exclude={"force", "method", "parts", "lines"}), lines=lines, **how)
+    v = m.Voucher(number=next_number(s, m.Voucher.number, "PV", day), paid_on=day, created_by=user.username, **body.model_dump(exclude={"force", "method", "parts", "lines", "approver"}), lines=lines, **how)
     s.add(v)
     s.flush()
+    wait = needed(s, "voucher", user)
+    if wait:
+        ask(s, "voucher", v.id, user, body.approver)
     audit(s, user.username, "voucher", v.id, "add", after={"number": v.number, "pay_to": v.pay_to, "amount": str(v.amount)})
     s.commit()
-    return {"number": v.number, "link": link("voucher", v.number)}
+    return {"number": v.number, "link": link("voucher", v.number), "waiting": wait}
 
 
 @router.get("/vouchers")
-def vouchers(q: str = "", day_from: date | None = None, day_to: date | None = None, user: m.User = Depends(require_any("vouchers.create", "reports.view")),
+def vouchers(q: str = "", day_from: date | None = None, day_to: date | None = None, user: m.User = Depends(require_any("vouchers.create", "vouchers.approve", "reports.view")),
              s: Session = Depends(get_db)):
     stmt = select(m.Voucher).where(m.Voucher.paid_on.between(day_from or today() - timedelta(days=30), day_to or today()))
     if q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(or_(m.Voucher.pay_to.ilike(like), m.Voucher.about.ilike(like), m.Voucher.number.ilike(like)))
     rows = s.scalars(stmt.order_by(m.Voucher.id.desc()).limit(300)).all()
-    return {"total": f"{sum((v.amount for v in rows if not v.cancelled), ZERO):.3f}",
+    who, marks = full_names(s), {a.ref_id: a for a in s.scalars(select(m.Approval).where(m.Approval.kind == "voucher", m.Approval.ref_id.in_([v.id for v in rows])).order_by(m.Approval.id))}
+    paid = lambda v: not v.cancelled and (v.id not in marks or marks[v.id].status == "approved")
+    return {"total": f"{sum((v.amount for v in rows if paid(v)), ZERO):.3f}",
+            "waiting": f"{sum((v.amount for v in rows if not v.cancelled and v.id in marks and marks[v.id].status == 'pending'), ZERO):.3f}",
             "rows": [{"id": v.id, "number": v.number, "day": v.paid_on, "pay_to": v.pay_to, "about": v.about, "amount": f"{v.amount:.3f}", "method": v.method, "method_text": words(v),
-                      "reference": v.reference, "by": v.created_by, "cancelled": v.cancelled, "cancel_reason": v.cancel_reason, "link": link("voucher", v.number),
+                      "reference": v.reference, "by": v.created_by, "cancelled": v.cancelled, "cancel_reason": v.cancel_reason, "approval": state(marks.get(v.id), who, user), "link": link("voucher", v.number),
                       "distribute": v.distribute, "lines": v.lines or [], "ledger_id": v.ledger_id} for v in rows]}
 
 
@@ -539,6 +548,7 @@ def distribution(voucher_id: int, body: list[VoucherLine], user: m.User = Depend
 def cancel_voucher(voucher_id: int, body: Reason, user: m.User = Depends(require("vouchers.create")), s: Session = Depends(get_db)):
     v = _get(s, m.Voucher, voucher_id, "voucher", lock=True)
     v.cancelled, v.cancel_reason = True, body.reason.strip()
+    s.execute(delete(m.Approval).where(m.Approval.kind == "voucher", m.Approval.ref_id == v.id, m.Approval.status == "pending"))
     audit(s, user.username, "voucher", v.id, "cancel", after={"number": v.number, "reason": body.reason})
     s.commit()
     return {"ok": True}
@@ -573,7 +583,7 @@ def document(kind: Literal["invoice", "voucher", "dues"], no: str, t: str, s: Se
         v = s.scalar(select(m.Voucher).where(m.Voucher.number == no))
         if v is None:
             raise HTTPException(404, "Not found")
-        return {"kind": kind, "number": v.number, "date": v.paid_on, "name": v.pay_to, "about": v.about, "total": f"{v.amount:.3f}", "method": v.method, "method_text": words(v), "reference": v.reference,
+        return {"kind": kind, "number": v.number, "approval": state(approval_of(s, "voucher", v.id), full_names(s)), "date": v.paid_on, "name": v.pay_to, "about": v.about, "total": f"{v.amount:.3f}", "method": v.method, "method_text": words(v), "reference": v.reference,
                 "by": v.created_by, "cancelled": v.cancelled, "distribute": v.distribute, "lines": v.lines or [],
                 "left": f"{v.amount - sum((Decimal(x['amount']) for x in v.lines or []), ZERO):.3f}"}
     number, months, codes, day = no.split("~")

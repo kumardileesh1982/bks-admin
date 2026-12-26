@@ -12,6 +12,7 @@ from .api_members import get_member, today
 from .api_receipts import token as receipt_token
 from .auth import require, require_any
 from .deps import SessionLocal, get_db
+from .groups import quiet
 from .services import audit
 
 router = APIRouter()
@@ -48,7 +49,7 @@ def overview(months: int = 1, user: m.User = Depends(SEND), s: Session = Depends
         left, room = left - room, limit
     error, wa_error = s.get(m.Setting, "msg_error"), s.get(m.Setting, "wa_error")
     wa_on = whatsapp.ready() and g.number(s, "msg_whatsapp_on") and g.number(s, "msg_wa_due")
-    return {"ready": len(x["ready"]), "no_email": x["no_email"][:300], "no_email_count": len(x["no_email"]), "recent": x["recent"], "waiting": waiting, "plan": plan,
+    return {"ready": len(x["ready"]), "no_email": x["no_email"][:300], "no_email_count": len(x["no_email"]), "recent": x["recent"], "quiet": x["quiet"], "waiting": waiting, "plan": plan,
             "sent_today": used, "limit": limit, "email_ready": mailer.ready(), "sms_ready": g.sms_ready(), "error": error.value if error and error.value else None,
             "wa": {"ready": whatsapp.ready(), "on": bool(wa_on), "people": len(x["whatsapp"]), "error": wa_error.value if wa_error and wa_error.value else None, "limit": g.number(s, "msg_whatsapp_limit"),
                    "waiting": s.scalar(select(func.count()).select_from(m.Message).where(m.Message.channel == "whatsapp", m.Message.status == "queued"))},
@@ -303,13 +304,13 @@ def send_receipt(no: str, body: One, request: Request, tasks: BackgroundTasks, u
 
 def after_payment(s: Session, p: m.Payment, request: Request, tasks: BackgroundTasks, who: str) -> str | None:
     """When the admin switched it on: the receipt goes by email, or by WhatsApp, without asking."""
-    if whatsapp.ready() and g.number(s, "msg_wa_receipt"):
+    if whatsapp.ready() and g.number(s, "msg_wa_receipt") and p.member_id not in quiet(s, "whatsapp"):
         _remember_site(request, s)
         values, member, party = receipt_values(s, p)
         if g.queue_whatsapp(s, "receipt", (member.whatsapp or member.mobile) if member else party.mobile if party else None, values, who, member.id if member else None, today()):
             tasks.add_task(send_now)
         s.commit()
-    if not (g.number(s, "msg_receipt_auto") and g.number(s, "msg_email_on") and mailer.ready()):
+    if p.member_id in quiet(s, "email") or not (g.number(s, "msg_receipt_auto") and g.number(s, "msg_email_on") and mailer.ready()):
         return None
     _remember_site(request, s)
     values, member, party = receipt_values(s, p)
@@ -323,10 +324,10 @@ def after_payment(s: Session, p: m.Payment, request: Request, tasks: BackgroundT
 
 
 def after_join(s: Session, member: m.Member, request: Request, tasks: BackgroundTasks, who: str):
-    if g.queue_whatsapp(s, "welcome", member.whatsapp or member.mobile, {"name": member.name, "number": member.member_number}, who, member.id, today()):
+    if member.id not in quiet(s, "whatsapp") and g.queue_whatsapp(s, "welcome", member.whatsapp or member.mobile, {"name": member.name, "number": member.member_number}, who, member.id, today()):
         s.commit()
         tasks.add_task(send_now)
-    if g.number(s, "msg_welcome_auto") and g.number(s, "msg_email_on") and mailer.ready() and g.re.fullmatch(EMAIL, (member.email or "").strip()):
+    if member.id not in quiet(s, "email") and g.number(s, "msg_welcome_auto") and g.number(s, "msg_email_on") and mailer.ready() and g.re.fullmatch(EMAIL, (member.email or "").strip()):
         _remember_site(request, s)
         g.queue(s, "welcome", member.email.strip(), who, member.id, today(), *g.write(s, "welcome", {"name": member.name, "number": member.member_number, "link": g.site(s) + "/app"}))
         s.commit()

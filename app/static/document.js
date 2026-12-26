@@ -10,11 +10,11 @@ function voucherLines(r) {
   const base = `/public/documents/${encodeURIComponent(q.get('k'))}/${encodeURIComponent(q.get('no'))}`, t = encodeURIComponent(q.get('t'));
   const box = document.getElementById('r'), res = await fetch(`${base}?t=${t}`);
   if (!res.ok) { box.textContent = res.status === 409 ? 'Nothing is due for this choice.' : 'This page was not found.'; return; }
-  const r = await res.json(), off = r.cancelled ? '<div class="rev">CANCELLED</div>' : '';
+  const r = await res.json(), off = r.cancelled ? '<div class="rev">CANCELLED</div>' : r.approval && r.approval.status !== 'approved' ? `<div class="rev">${r.approval.status === 'refused' ? 'REFUSED' : 'NOT APPROVED YET'}</div>` : '';
   if (r.kind === 'voucher') {
     box.innerHTML = `${letterhead('PAYMENT VOUCHER', false)}${off}<div class="line"><span>Voucher No: <b>${esc(r.number)}</b></span><span>Date: ${day(r.date)}</span></div>
       <table class="plain"><tbody><tr><th>Paid to</th><td><b>${esc(r.name)}</b></td></tr><tr><th>On account of</th><td>${esc(r.about)}</td></tr><tr><th>Amount</th><td><b>BD ${r.total}</b></td></tr><tr><th>Paid by</th><td>${esc(r.method_text)}${r.reference ? `, ${esc(r.reference)}` : ''}</td></tr></tbody></table><p>${inWords(r.total)}</p>${voucherLines(r)}
-      <div class="sign"><span>Prepared by (${esc(r.by)})</span><span>Approved by</span><span>Received by</span></div>`;
+      <div class="sign"><span>Prepared by (${esc(r.by)})</span><span>Approved by${r.approval?.status === 'approved' ? ` (${esc(r.approval.decided_by)}, ${day(r.approval.decided_on)})` : ''}</span><span>Received by</span></div>`;
   } else {
     const vat = Number(r.vat) !== 0;
     box.innerHTML = `${letterhead(vat ? 'TAX INVOICE' : 'INVOICE', vat)}${off}<div class="line"><span>To<br><b>${esc(r.name)}</b>${r.address ? `<br>${esc(r.address)}` : ''}${r.member_number ? `<br>Membership No: ${esc(r.member_number)}` : ''}${r.cr_number ? `<br>CR No: ${esc(r.cr_number)}` : ''}${r.vat_number ? `<br>VAT No: ${esc(r.vat_number)}` : ''}</span>

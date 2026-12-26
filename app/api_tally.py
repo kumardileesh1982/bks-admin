@@ -8,11 +8,12 @@ from decimal import Decimal
 from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from . import models as m
 from .api_access import excel
+from .api_approvals import not_approved
 from .api_ledgers import kind_of, mapping, remember
 from .api_lists import values as list_values
 from .api_members import today
@@ -67,7 +68,7 @@ def entries(s: Session, day_from: date, day_to: date) -> list[dict]:
         name = p.payer_name or names.get(p.member_id, "")
         out.append({"day": p.paid_on, "number": p.receipt_no, "type": "Receipt", "name": name, "money": _money(p), "parts": parts,
                     "text": f"{name}: {p.about or 'Subscription'}" + (f" ({p.reference})" if p.reference else "") + (". Reversal: " + p.reason if p.reverses_id and p.reason else "")})
-    for v in s.scalars(select(m.Voucher).where(m.Voucher.paid_on.between(day_from, day_to), m.Voucher.cancelled.is_(False)).order_by(m.Voucher.id)):
+    for v in s.scalars(select(m.Voucher).where(m.Voucher.paid_on.between(day_from, day_to), m.Voucher.cancelled.is_(False), m.Voucher.id.not_in(not_approved("voucher"))).order_by(m.Voucher.id)):
         known = set(list_values(s, "voucher_about"))
         key_of = lambda ledger, about: f"ledger:{ledger}" if ledger else f"voucher:{about}" if about in known else None
         main, parts = key_of(v.ledger_id, v.about) or "voucher", {}
@@ -138,7 +139,9 @@ def preview(day_from: date, day_to: date, user: m.User = Depends(USE), s: Sessio
         for k, v in [*((k, sign * v) for k, v in r["money"].items()), *((k, -sign * v) for k, v in r["parts"].items())]:
             x = total.setdefault(have.get(k) or "Not chosen: " + " / ".join(_label(k)), [ZERO, ZERO])
             x[0 if v > 0 else 1] += abs(v)
-    return {"count": len(rows), "missing": [" / ".join(_label(k)) for k in missing],
+    waiting = s.scalar(select(func.count()).select_from(m.Voucher).where(m.Voucher.paid_on.between(day_from, day_to), m.Voucher.cancelled.is_(False),
+        m.Voucher.id.in_(select(m.Approval.ref_id).where(m.Approval.kind == "voucher", m.Approval.status == "pending"))))
+    return {"count": len(rows), "waiting": waiting, "missing": [" / ".join(_label(k)) for k in missing],
             "totals": [{"ledger": k, "debit": f"{d:.3f}", "credit": f"{c:.3f}"} for k, (d, c) in sorted(total.items())]}
 
 

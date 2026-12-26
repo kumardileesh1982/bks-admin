@@ -15,6 +15,9 @@ from sqlalchemy import select, text
 from . import models as m
 from .api_access import router as access_router
 from .api_admin import router as admin_router
+from .api_approvals import router as approvals_router
+from .api_cards import router as cards_router
+from .api_groups import router as groups_router
 from .api_billing import router as billing_router
 from .api_desks import router as desks_router
 from .api_details import router as details_router
@@ -41,6 +44,7 @@ from .api_tools import router as tools_router
 from .auth import require, router as auth_router
 from .billing import SUBSCRIPTION_CHARGES, build_periods, invoice_totals
 from .deps import SessionLocal, engine
+from .groups import seed_groups
 from .messaging import worker
 from .migrate import run_migrations
 from .security import hash_password
@@ -69,6 +73,7 @@ async def lifespan(app: FastAPI):
         seed_defaults(s)
         seed_lists(s)
         seed_ledgers(s)
+        seed_groups(s)
         bootstrap_admin(s)
         s.commit()
     stop = threading.Event()
@@ -84,6 +89,9 @@ app.include_router(auth_router)
 app.include_router(search_router)  # before members_router: /members/find is not a member number
 app.include_router(members_router)
 app.include_router(admin_router)
+app.include_router(groups_router)
+app.include_router(approvals_router)
+app.include_router(cards_router)
 app.include_router(details_router)
 app.include_router(tools_router)
 app.include_router(billing_router)

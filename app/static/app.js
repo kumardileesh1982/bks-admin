@@ -1,3 +1,6 @@
+import { approvalsView, memberApproval, seesApprovals } from './approvals.js';
+import { cardsView } from './cardprint.js';
+import { groupsCard } from './groups.js';
 import { accessView, gateView, memberAccess } from './access.js';
 import { eventsView } from './events.js';
 import { desksView, invoicesView, receiptsView, receiveView, vouchersView } from './finance.js';
@@ -17,7 +20,7 @@ export const root = document.getElementById('app');
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const date = iso => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'}) : '-';
 export const bd = v => Number(v).toFixed(3) + ' BD';
-const STATUS = {active: ['Active', 'ok'], on_hold: ['On hold', 'wa'], left: ['Left', 'er']};
+const STATUS = {active: ['Active', 'ok'], on_hold: ['On hold', 'wa'], left: ['Left', 'er'], pending: ['Waiting for approval', 'wa'], refused: ['Not approved', 'er']};
 const SUBNAME = {membership: 'Membership', badminton: 'Badminton'};
 export let me = null;
 
@@ -81,9 +84,9 @@ export function shell(inner) {
   const group = (title, ...links) => (links.some(Boolean) ? `<i>${title}</i>${links.join('')}` : '');
   const onlyBadminton = can('badminton.view') && !can('members.view');
   root.innerHTML = `<header class="bar"><b>BKS Administration</b>
-    <nav aria-label="Main">${link(true, '', 'Dashboard')}
-      ${group('People', link(can('members.view'), 'members', 'Members'), link(can('members.edit'), 'new', 'Add member'), link(seesDues(), 'dues', onlyBadminton ? 'Badminton' : 'Subscription dues'), link(can('waiver.request') || can('waiver.approve') || can('waiver.approve_large'), 'waivers', 'Waive off'), link(can('messages.send') || can('problems.answer') || admin, 'messages', 'Messages'), link(can('review.show'), 'review', 'ExCom review'))}
-      ${group('Money', link(can('payments.receive') || can('billing.view'), 'receipts', 'Payment receipts'), link(can('billing.view'), 'invoices', 'Invoices'), link(can('desks.receive'), 'desks', 'Desk payment'), link(can('vouchers.create') || can('reports.view'), 'vouchers', 'Vouchers'), link(can('ledgers.manage'), 'ledgers', 'Ledgers and banks'), link(can('tally.export'), 'tally', 'Tally export'))}
+    <nav aria-label="Main">${link(true, '', 'Dashboard')}${link(seesApprovals(), 'approvals', 'Approvals')}
+      ${group('People', link(can('members.view'), 'members', 'Members'), link(can('members.edit'), 'new', 'Add member'), link(can('cards.print'), 'cards', 'Membership cards'), link(seesDues(), 'dues', onlyBadminton ? 'Badminton' : 'Subscription dues'), link(can('waiver.request') || can('waiver.approve') || can('waiver.approve_large'), 'waivers', 'Waive off'), link(can('messages.send') || can('problems.answer') || admin, 'messages', 'Messages'), link(can('review.show'), 'review', 'ExCom review'))}
+      ${group('Money', link(can('payments.receive') || can('billing.view'), 'receipts', 'Payment receipts'), link(can('billing.view'), 'invoices', 'Invoices'), link(can('desks.receive'), 'desks', 'Desk payment'), link(can('vouchers.create') || can('vouchers.approve') || can('reports.view'), 'vouchers', 'Vouchers'), link(can('ledgers.manage'), 'ledgers', 'Ledgers and banks'), link(can('tally.export'), 'tally', 'Tally export'))}
       ${group('Activities', link(can('events.manage') || can('events.view'), 'events', 'Events'), link(can('library.use'), 'library', 'Library'), link(can('offers.view'), 'offers', 'Privilege offers'), link(can('displays.manage'), 'screens', 'Screens and notices'), link(can('padasala.view'), 'padasala', 'Padasala'))}
       ${group('Entry', link(can('access.view'), 'access', 'Access control'), link(can('access.check'), 'gate', 'Gate check'))}
       ${group('Admin', link(admin, 'staff', 'Staff logins'), link(admin, 'lists', 'Lists and forms'), link(admin, 'settings', 'Settings'), link(admin, 'import', 'Import and export'), link(admin, 'activity', 'Activity log'))}</nav>
@@ -148,7 +151,7 @@ async function memberView(number) {
   catch (e) { shell(`<div class="card"><div class="msg er">${esc(e.message)}</div><p><a href="#/members">Back to search</a></p></div>`); return; }
   const [label, cls] = STATUS[m.status] || [m.status, 'wa'];
   const blocked = m.status !== 'active'
-    ? `<div class="msg ${cls}">${m.status === 'on_hold' ? 'This member is on hold' : 'This member has left'}. The member cannot log in or use any service.</div>` : '';
+    ? `<div class="msg ${cls}">${{on_hold: 'This member is on hold', left: 'This member has left', pending: 'This new membership waits for approval from another person', refused: 'This membership was not approved'}[m.status]}. The member cannot log in or use any service.${['pending', 'refused'].includes(m.status) ? '<div id="apx" class="lib"></div>' : ''}</div>` : '';
   const subs = m.subscriptions.map(s => `<div class="row"><span><b>${esc(s.name)}</b><div class="mu">Paid up to ${date(s.paid_up_to)}${s.ended_on ? `. Stopped ${date(s.ended_on)}` : ''}</div>${can('members.edit') && s.code !== 'membership' && !s.ended_on ? `<button class="lnk" data-stop="${esc(s.code)}">Stop</button>` : ''} ${can('users.manage') ? `<button class="lnk" data-fix="${esc(s.code)}">Correct</button><div class="fx"></div>` : ''}</span>
     ${Number(s.due_now) > 0 ? `<span class="tag wa">${bd(s.due_now)} due</span>` : '<span class="tag ok">Up to date</span>'}</div>`).join('');
   shell(`<div class="card" style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:center">
@@ -157,7 +160,7 @@ async function memberView(number) {
       ${m.company_name || m.profession ? `<div class="mu">${[m.designation, m.profession, m.company_name].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
       <div style="margin-top:10px"><span class="tag ${cls}">${label}</span></div></div>
       <a class="btn p" href="#/details/${encodeURIComponent(m.member_number)}">${can('members.edit') ? 'Edit details' : 'Full details'}</a>
-      ${can('payments.receive') ? `<a class="btn p" href="#/pay/${encodeURIComponent(m.member_number)}">Receive payment</a>` : ''}</div>
+      ${can('payments.receive') && !['pending', 'refused'].includes(m.status) ? `<a class="btn p" href="#/pay/${encodeURIComponent(m.member_number)}">Receive payment</a>` : ''}</div>
     ${blocked}
     <div class="grid"><section class="card"><h2>Outstanding dues</h2><div class="big">${bd(m.total_due)}</div>
       <div class="mu" style="margin-bottom:8px">Worked out to ${date(m.as_of)} from the periods, payments and waive offs. All amounts include 10% VAT.</div>
@@ -169,6 +172,7 @@ async function memberView(number) {
       <div class="row"><span class="mu">Company</span><span>${esc(m.company_name || '-')}</span></div>
       <div class="row"><span class="mu">CPR</span><span>${esc(m.cpr_masked || '-')}</span></div></section></div></div>`);
   correctForm(number, m);
+  if (document.getElementById('apx')) memberApproval(m.member_number, m.status, document.getElementById('apx'));
 }
 
 /* Amounts in BD always show three digits after the point. */
@@ -288,7 +292,9 @@ async function draw() {
   if (page === 'receive' && can('payments.receive')) return receiveView(arg);
   if (page === 'invoices' && can('billing.view')) return invoicesView(arg, sub);
   if (page === 'desks' && can('desks.receive')) return desksView();
-  if (page === 'vouchers' && (can('vouchers.create') || can('reports.view'))) return vouchersView();
+  if (page === 'approvals' && seesApprovals()) return approvalsView(arg);
+  if (page === 'cards' && can('cards.print')) return cardsView(arg);
+  if (page === 'vouchers' && (can('vouchers.create') || can('vouchers.approve') || can('reports.view'))) return vouchersView();
   if (page === 'offers' && can('offers.view')) return offersView(arg);
   if (page === 'lists' && can('users.manage')) return listsView();
   if (page === 'library' && can('library.use')) return libraryView(arg);
@@ -424,6 +430,7 @@ async function fullMember(number) {
     box.insertAdjacentHTML('afterbegin', `<section class="card lib" style="margin-top:12px"><h2>Payment history</h2>${past.length ? `<details ${past.length > 5 ? '' : 'open'}><summary class="lnk">${past.length} payment${past.length > 1 ? 's' : ''}. Press a line to open the receipt</summary><div class="scroll" style="max-height:420px;overflow:auto"><table class="stack"><thead><tr><th>Date</th><th>Receipt</th><th>For</th><th>Paid by</th><th>Amount</th></tr></thead><tbody>${past.map(p => `<tr><td data-l="Date">${date(p.day)}</td><td data-l="Receipt"><a href="${esc(p.url)}" target="_blank" rel="noopener"><b>${esc(p.receipt_no)}</b></a>${p.returned ? ' <span class="tag er">Returned</span>' : ''}</td><td data-l="For">${esc(p.about)}${p.from ? `<div class="mu">${date(p.from)} to ${date(p.to)}</div>` : ''}</td><td data-l="Paid by">${esc(p.method)}</td><td data-l="Amount">${bd(p.amount)}</td></tr>`).join('')}</tbody></table></div></details>` : '<p class="mu">No payments yet.</p>'}</section>`);
   }
   if (can('access.view')) await memberAccess(number, box);
+  await groupsCard(number, box);
   if (can('waiver.request')) box.insertAdjacentHTML('beforeend', `<p style="text-align:right"><a class="mu" href="#/waive/${encodeURIComponent(number)}">Request waive off</a></p>`);
   const b = box.querySelector('#sb');
   if (b) b.onclick = async () => {

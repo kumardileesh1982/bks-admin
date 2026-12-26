@@ -16,7 +16,7 @@ export async function tallyView() {
     const r = await api('/tally/preview?' + query());
     if (!$('tp')) return;
     const add = k => r.totals.reduce((a, x) => a + Number(x[k]), 0);
-    $('tp').innerHTML = `<p><b>Receipts and vouchers: ${r.count}</b></p>${r.missing.length ? `<div class="msg wa">Choose the Tally ledger first for: ${r.missing.map(esc).join(', ')}</div>` : ''}${table(['Tally ledger', 'Debit', 'Credit'], [...r.totals.map(x => [esc(x.ledger), BD(x.debit), BD(x.credit)]), ...(r.count ? [['<b>Total</b>', `<b>${BD(add('debit'))}</b>`, `<b>${BD(add('credit'))}</b>`]] : [])], 'Nothing in these dates.')}
+    $('tp').innerHTML = `<p><b>Receipts and vouchers: ${r.count}</b></p>${r.waiting ? `<div class="msg wa">${r.waiting} payment voucher${r.waiting === 1 ? '' : 's'} in these dates still wait for approval and are not in this file. Approve first, or export these dates again later. Tally does not count a voucher twice.</div>` : ''}${r.missing.length ? `<div class="msg wa">Choose the Tally ledger first for: ${r.missing.map(esc).join(', ')}</div>` : ''}${table(['Tally ledger', 'Debit', 'Credit'], [...r.totals.map(x => [esc(x.ledger), BD(x.debit), BD(x.credit)]), ...(r.count ? [['<b>Total</b>', `<b>${BD(add('debit'))}</b>`, `<b>${BD(add('credit'))}</b>`]] : [])], 'Nothing in these dates.')}
       <div class="lbar" style="margin:16px 0 0"><button class="p" id="t1" ${r.count && !r.missing.length ? '' : 'disabled'}>Download Tally file (XML)</button><button id="t2" ${r.count && !r.missing.length ? '' : 'disabled'}>Download Excel</button></div>`;
     const name = `BKS-Tally-${from}-to-${to}`;
     $('t1').onclick = () => press($('t1'), 'te', async () => { await download(`/tally/export?${query()}&form=xml`, name + '.xml'); await names(); });

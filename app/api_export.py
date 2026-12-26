@@ -20,6 +20,7 @@ from .api_details import COLUMNS, EXTRA
 from .api_members import today
 from .auth import require
 from .deps import get_db
+from .groups import all_groups, of, vip_id
 from .pay import words
 from .reports import dues, paid_dates
 from .services import audit
@@ -79,8 +80,11 @@ def everything(user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
     M, F, P = m.Member, m.FamilyMember, m.Payment
     member = dict((i, (n, name)) for i, n, name in s.execute(select(M.id, M.member_number, M.name)))
     who = lambda i: member.get(i, ("", ""))
-    sheet("Members", ["Member number", *map(_title, COLUMNS), *map(_title, EXTRA), "Status", "VIP", "Birthday celebrated on", "No wishes", "Paid up to", "Total due (BD)"],
-          ([x.member_number, *(getattr(x, c) for c in COLUMNS), *((x.extra or {}).get(e) for e in EXTRA), x.status, x.vip, x.celebrate, x.no_wishes, paid.get(x.id), owed.get(x.member_number, Decimal(0))]
+    group, vip, seen = {g.id: g.name for g in all_groups(s)}, vip_id(s), {}
+    for a in s.scalars(select(m.Approval).where(m.Approval.kind == "voucher").order_by(m.Approval.id)):
+        seen[a.ref_id] = a
+    sheet("Members", ["Member number", *map(_title, COLUMNS), *map(_title, EXTRA), "Status", "Categories", "Birthday celebrated on", "No wishes", "Paid up to", "Total due (BD)"],
+          ([x.member_number, *(getattr(x, c) for c in COLUMNS), *((x.extra or {}).get(e) for e in EXTRA), x.status, ", ".join(group[g] for g in of(x.vip, x.groups, vip) if g in group), x.celebrate, x.no_wishes, paid.get(x.id), owed.get(x.member_number, Decimal(0))]
            for x in s.scalars(select(M).order_by(M.member_number).execution_options(yield_per=500))))
     names = ["relation", "name", "date_of_birth", "cpr", "mobile", "whatsapp", "email", "blood_group", "education", "profession", "designation", "company_name", "school", "interests", "in_bahrain", "working", "active"]
     sheet("Family", ["Member number", "Main member", *map(_title, names)], ([*who(x.member_id), *(getattr(x, c) for c in names)] for x in s.scalars(select(F).order_by(F.member_id, F.id).execution_options(yield_per=500))))
@@ -100,8 +104,8 @@ def everything(user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
     got = dict(s.execute(select(m.BillAllocation.bill_id, func.sum(m.BillAllocation.amount)).group_by(m.BillAllocation.bill_id)).all())
     sheet("Invoices", ["Invoice", "Type", "Payer", "Member number", "Date", "Due date", "Total (BD)", "Received (BD)", "Cancelled"],
           ([x.number or "Not invoiced", x.invoice_type, party.get(x.party_id) or who(x.member_id)[1], who(x.member_id)[0], x.issue_date, x.due_date, x.total, Decimal(got.get(x.id) or 0), x.cancelled] for x in s.scalars(select(B).order_by(B.id).execution_options(yield_per=500))))
-    sheet("Vouchers", ["Voucher", "Date", "Paid to", "On account of", "Amount (BD)", "Paid by", "Reference", "Cancelled", "By"],
-          ([x.number, x.paid_on, x.pay_to, x.about, x.amount, words(x), x.reference, x.cancelled, x.created_by] for x in s.scalars(select(V).order_by(V.id).execution_options(yield_per=500))))
+    sheet("Vouchers", ["Voucher", "Date", "Paid to", "On account of", "Amount (BD)", "Paid by", "Reference", "Cancelled", "By", "Approval", "Decided by"],
+          ([x.number, x.paid_on, x.pay_to, x.about, x.amount, words(x), x.reference, x.cancelled, x.created_by, seen[x.id].status if x.id in seen else "", seen[x.id].decided_by if x.id in seen else ""] for x in s.scalars(select(V).order_by(V.id).execution_options(yield_per=500))))
     guest = {g.id: g for g in s.scalars(select(m.LibraryGuest))}
     sheet("Library transactions", ["Barcode", "Book number", "Book", "Member number", "Name", "Issued", "Due", "Returned"],
           ([b.barcode, b.book_no, b.name, "Guest" if l.guest_id else who(l.member_id)[0], guest[l.guest_id].name if l.guest_id else who(l.member_id)[1], l.issued_on, l.due_on, l.returned_on]
@@ -110,6 +114,8 @@ def everything(user: m.User = Depends(ADMIN), s: Session = Depends(get_db)):
     sheet("Library guests", ["Name", "Mobile", "Joined", "Deposit (BD)", "Refunded on"], ([g.name, g.mobile, g.joined_on, g.deposit, g.refunded_on] for g in guest.values()))
     sheet("Waive offs", ["Member number", "Name", "Months", "Reason", "Committee decision", "Requested by", "Status"], ([*who(w.member_id), len(w.period_ids), w.reason, w.committee_ref, w.requested_by, w.status] for w in s.scalars(select(m.Waiver).order_by(m.Waiver.id))))
     sheet("Status changes", ["Member number", "Name", "Status", "From", "Until", "Reason", "By"], ([*who(e.member_id), e.status, e.from_date, e.until_date, e.reason, e.created_by] for e in s.scalars(select(m.MemberStatusEvent).order_by(m.MemberStatusEvent.id))))
+    sheet("Staff and guests", ["Kind", "Name", "Mobile", "Work or room", "Vehicles", "From", "Until", "Active", "Added by"],
+          ([p.kind, p.name, p.mobile, p.detail, p.plates, p.start, p.end, p.active, p.created_by] for p in s.scalars(select(m.AccessPerson).order_by(m.AccessPerson.name))))
     path = _file(".xlsx")
     wb.save(path)
     audit(s, user.username, "system", 0, "export_everything")

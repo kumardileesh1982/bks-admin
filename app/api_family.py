@@ -28,7 +28,7 @@ router = APIRouter()
 def new_code(prefix: str) -> str:
     """The number inside a card QR: digits only and 18 long, so a Hikvision reader can hold it as a card number.
     The first digit tells the kind of card; the rest is random and cannot be guessed."""
-    return {"M": "1", "F": "2", "E": "3"}[prefix] + f"{secrets.randbelow(10 ** 17):017d}"
+    return {"M": "1", "F": "2", "E": "3", "S": "4"}[prefix] + f"{secrets.randbelow(10 ** 17):017d}"
 
 
 def child_age(s: Session) -> int:
@@ -226,7 +226,7 @@ def cards(c: str, t: str, s: Session = Depends(get_db)):
 
     def one(name, relation, code):
         return {"name": name, "relation": relation, "member_number": member.member_number,
-                "qr": segno.make(code).svg_data_uri(scale=8)}
+                "qr": segno.make_qr(code).svg_data_uri(scale=8)}
 
     return [one(member.name, "Member", row.code)] + [
         one(f.name, f.relation.title(), f.code) for f in _family(s, member.id) if card_allowed(s, f)[0]]

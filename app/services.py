@@ -140,6 +140,8 @@ def add_subscription(s: Session, member: m.Member, code: str, next_start: date, 
     t = s.scalar(select(m.SubscriptionType).where(m.SubscriptionType.code == code))
     if t is None:
         raise BillingError(f"Unknown subscription {code}")
+    if member.status in ("pending", "refused"):
+        raise BillingError("This membership is not approved yet")
     if family and (code == "membership" or not t.for_family):
         raise BillingError(f"Associate members (spouse and children) cannot take {t.name}")
     if t.requires_membership and not any(x.type.code == "membership" and not x.person for x in member.subscriptions):
@@ -152,8 +154,8 @@ def add_subscription(s: Session, member: m.Member, code: str, next_start: date, 
 
 
 def set_member_status(s: Session, member: m.Member, status: str, reason: str, who: str, from_date: date, until_date: date | None = None):
-    if status not in ("active", "on_hold", "left"):
-        raise BillingError("Status must be active, on_hold or left")
+    if status not in ("active", "on_hold", "left", "pending", "refused"):
+        raise BillingError("Unknown status")
     before = member.status
     member.status = status
     s.add(m.MemberStatusEvent(member_id=member.id, status=status, from_date=from_date, until_date=until_date, reason=reason, created_by=who))

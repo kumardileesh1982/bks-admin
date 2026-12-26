@@ -141,7 +141,7 @@ def clear(body: Confirm, user: m.User = Depends(require("users.manage")), s: Ses
     if body.confirm != "DELETE TEST DATA":
         raise HTTPException(422, "Type DELETE TEST DATA to confirm")
     s.execute(update(m.Payment).values(reverses_id=None))
-    for table in (m.Message, m.Problem, m.OfferUse, m.PrivilegeCode, m.BillAllocation, m.Bill, m.Contract, m.Allocation, m.Payment, m.Settlement, m.Voucher, m.WaiverApproval, m.Waiver, m.PeriodLine, m.Period,
+    for table in (m.Message, m.Problem, m.OfferUse, m.PrivilegeCode, m.BillAllocation, m.Bill, m.Contract, m.Allocation, m.Payment, m.Settlement, m.Voucher, m.Approval, m.WaiverApproval, m.Waiver, m.PeriodLine, m.Period,
                   m.MemberSubscription, m.MemberStatusEvent,
                   m.AccessOverride, m.FamilyOverride, m.MemberCard, m.Loan, m.LibraryReceipt, m.LibraryGuest, m.FamilyMember, m.MemberLogin, m.Photo, m.OldPayment):
         s.execute(delete(table))
@@ -162,6 +162,7 @@ FRESH = {
     "activity": ("Events and passes, offers, payers and sponsors, notices, hall screens, messages and reported problems",
                  (m.OfferUse, m.PrivilegeCode, m.Offer, m.EventPass, m.Event, m.Party, m.Notice, m.Display, m.Picture, m.Message, m.Problem)),
     "access": ("Gates, entry log and manual allow or block", (m.GateCommand, m.AccessLog, m.AccessDevice, m.AccessOverride, m.FamilyOverride)),
+    "people": ("Staff and guests added in Access control", (m.AccessPerson,)),
     "library": ("Library loans, guests and deposits. The books stay", (m.Loan, m.LibraryReceipt, m.LibraryGuest)),
     "old": ("Payment history brought from the old software", (m.OldPayment,)),
 }
@@ -172,7 +173,7 @@ KEEP_KEYS = ("gateway_key", "gateway_seen", "padasala_key", "site_url")  # links
 def fresh_info(user: m.User = Depends(require("users.manage")), s: Session = Depends(get_db)):
     count = lambda *tables: sum(s.scalar(select(func.count()).select_from(t)) for t in tables)
     return {"live": _live(s), "members": count(m.Member), "family": count(m.FamilyMember),
-            "parts": [{"code": k, "name": name, "records": count(*tables), "on": k not in ("library", "old")} for k, (name, tables) in FRESH.items()]}
+            "parts": [{"code": k, "name": name, "records": count(*tables), "on": k not in ("library", "old", "people")} for k, (name, tables) in FRESH.items()]}
 
 
 class Fresh(BaseModel):
@@ -204,6 +205,7 @@ def start_fresh(body: Fresh, user: m.User = Depends(require("users.manage")), s:
         if k in parts:
             removed[k] = sum(s.execute(delete(t).execution_options(synchronize_session=False)).rowcount for t in FRESH[k][1])
     if "money" in parts:
+        s.execute(delete(m.Approval).where(m.Approval.kind == "voucher").execution_options(synchronize_session=False))
         for t in (m.PeriodLine, m.Period):
             s.execute(delete(t).execution_options(synchronize_session=False))
     if "activity" in parts and "access" not in parts:  # the events are gone, so no gate can wait for one
@@ -218,6 +220,7 @@ def start_fresh(body: Fresh, user: m.User = Depends(require("users.manage")), s:
         seed_lists(s)
         s.flush()
         seed_ledgers(s)
+        s.add(m.Setting(key="groups_seeded", value="1"))  # the categories stay with the members
     if "money" in parts:
         accrue_all(s, today())
     audit(s, user.username, "system", 0, "start_fresh", after=removed)
@@ -246,6 +249,9 @@ def status(member_number: str, body: Status, user: m.User = Depends(require("mem
         raise HTTPException(422, "Status must be active, on_hold or left")
     if body.until and (body.status != "on_hold" or body.until <= today()):
         raise HTTPException(422, "An end date is only for On hold, and must be after today")
-    set_member_status(s, get_member(s, member_number), body.status, body.reason, user.username, today(), body.until)
+    member = get_member(s, member_number)
+    if member.status in ("pending", "refused"):
+        raise HTTPException(409, "This membership must be approved first")
+    set_member_status(s, member, body.status, body.reason, user.username, today(), body.until)
     s.commit()
     return {"status": body.status}

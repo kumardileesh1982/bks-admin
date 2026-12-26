@@ -1,5 +1,5 @@
 """Dashboard, dues list, waive off requests, general settings, roles and the activity log."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
@@ -9,7 +9,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import models as m
-from .api_access import _log_query, _utc, excel
+from .api_access import BAHRAIN, _log_query, _utc, excel
+from .api_approvals import waiting
 from .api_billing import accrue_contracts, bills_for
 from .api_desks import unsettled
 from .api_events import clock
@@ -34,6 +35,8 @@ SETTINGS = {  # key: (label, default, lowest, highest)
     "vehicle_limit": ("Vehicles for each member", "3", 1, 20),
     "event_all_venues": ("Events: allow only one event at a time in all venues together (0 = check each venue separately)", "1", 0, 1),
     "app_receipts_from": ("Member app: show receipts from this date", "2027-01-01", None, None),
+    "approve_vouchers": ("Payment vouchers need approval from another person (1 = yes, 0 = no)", "1", 0, 1),
+    "approve_members": ("New members need approval from another person. Members added by a full admin do not (1 = yes, 0 = no)", "1", 0, 1),
     "waiver_large_months": ("Waive off: more months than this also needs the President", "6", 1, 120),
 }
 
@@ -79,6 +82,7 @@ def save_settings(body: dict[str, str], user: m.User = Depends(require("users.ma
 
 # ---- dashboard -----------------------------------------------------------
 CARDS = {  # code: (title, permissions that may see it)
+    "approvals": ("Waiting for approval", ("vouchers.approve", "members.approve", "vouchers.create", "members.edit")),
     "dues": ("Membership dues", ("payments.receive", "reports.view", "members.edit")),
     "badminton": ("Badminton dues", ("badminton.view", "payments.receive", "reports.view")),
     "members": ("Members", ("members.view",)),
@@ -101,6 +105,19 @@ def _may(who, code: str) -> bool:
     return any(allowed(who, p) for p in CARDS[code][1])
 
 
+def _entries(s: Session, day: date) -> list[list]:
+    """People let in on each of the last 7 days."""
+    count = dict.fromkeys((day - timedelta(days=i) for i in range(6, -1, -1)), 0)
+    hour = func.date_trunc("hour", m.AccessLog.at) if s.get_bind().dialect.name == "postgresql" else func.strftime("%Y-%m-%d %H:00:00", m.AccessLog.at)
+    q = _log_query(day - timedelta(days=6), day, "", "allowed", None).where(m.AccessLog.source != "test").order_by(None).with_only_columns(hour, func.count()).group_by(hour)
+    for at, n in s.execute(q):  # counted by the hour in the database, then put on the Bahrain day
+        at = datetime.fromisoformat(at) if isinstance(at, str) else at
+        d = _utc(at).astimezone(BAHRAIN).date()
+        if d in count:
+            count[d] += n
+    return [[f"{d:%a}", n, f"{d:%d/%m}"] for d, n in count.items()]
+
+
 @router.get("/dashboard")
 def dashboard(user: m.User = Depends(current_user), s: Session = Depends(get_db)):
     role = user.role
@@ -114,10 +131,18 @@ def dashboard(user: m.User = Depends(current_user), s: Session = Depends(get_db)
         if code in ("dues", "badminton"):
             mine = [x for x in owed if (x["code"] == "badminton") == (code == "badminton")]
             card.update(big=f"BD {sum((x['due'] for x in mine), Decimal(0)):.3f}", link="#/dues" + ("/badminton" if code == "badminton" else ""),
-                        rows=[["People with dues", str(len({x["member_number"] for x in mine}))], ["3 months or more", str(sum(x["months"] >= 3 for x in mine))]])
+                        rows=[["People with dues", str(len({x["member_number"] for x in mine}))], ["3 months or more", str(sum(x["months"] >= 3 for x in mine))]],
+                        parts=[["1 to 2 months", sum(x["months"] < 3 for x in mine)], ["3 to 5", sum(3 <= x["months"] < 6 for x in mine)], ["6 or more", sum(x["months"] >= 6 for x in mine)]])
         elif code == "members":
             n = dict(s.execute(select(m.Member.status, func.count()).group_by(m.Member.status)).all())
             card.update(big=str(n.get("active", 0)), rows=[["On hold", str(n.get("on_hold", 0))], ["Left", str(n.get("left", 0))]], link="#/members")
+            card["parts"] = [["Active", n.get("active", 0)], ["On hold", n.get("on_hold", 0)], ["Left", n.get("left", 0)]]
+            if n.get("pending"):
+                card["rows"].insert(0, ["Waiting for approval", str(n["pending"])])
+        elif code == "approvals":
+            count = dict(s.execute(select(m.Approval.kind, func.count()).where(m.Approval.status == "pending").group_by(m.Approval.kind)).all())
+            see = [(k, t) for k, t, p in (("member", "New members", ("members.approve", "members.edit")), ("voucher", "Payment vouchers", ("vouchers.approve", "vouchers.create"))) if any(allowed(user, x) for x in p)]
+            card.update(big=str(sum(count.get(k, 0) for k, _ in see)), rows=[[t, str(count.get(k, 0))] for k, t in see] + [["For you to decide", str(waiting(s, user))]], link="#/approvals")
         elif code == "waivers":
             card.update(big=str(s.scalar(select(func.count()).select_from(m.Waiver).where(m.Waiver.status == "pending"))), link="#/waivers")
         elif code == "invoices":
@@ -132,7 +157,7 @@ def dashboard(user: m.User = Depends(current_user), s: Session = Depends(get_db)
         elif code == "desks":
             open_, names = unsettled(s), dict(s.execute(select(m.Desk.id, m.Desk.name)).all())
             each = {names[k]: sum(v.values(), Decimal(0)) for k, v in open_.items()}
-            card.update(big=f"BD {sum(each.values(), Decimal(0)):.3f}", rows=[[k, f"BD {v:.3f}"] for k, v in each.items()], link="#/desks" if allowed(role, "desks.receive") else None)
+            card.update(big=f"BD {sum(each.values(), Decimal(0)):.3f}", rows=[[k, f"BD {v:.3f}"] for k, v in each.items()], link="#/desks" if allowed(user, "desks.receive") else None)
         elif code == "events":
             card.update(link="#/events", rows=[[e.name, f"{e.day:%d/%m}" + (f", {clock(e.starts)}" if e.starts else "")] for e in s.scalars(
                 select(m.Event).where(m.Event.end_day >= day, m.Event.cancelled.is_(False)).order_by(m.Event.day, m.Event.starts).limit(4))])
@@ -140,13 +165,14 @@ def dashboard(user: m.User = Depends(current_user), s: Session = Depends(get_db)
             sub = _log_query(day, day, "", "", None).where(m.AccessLog.source != "test").order_by(None).subquery()
             n = dict(s.execute(select(sub.c.allowed, func.count()).group_by(sub.c.allowed)).all())
             card.update(big=str(n.get(True, 0)), rows=[["Entries allowed", str(n.get(True, 0))], ["Refused", str(n.get(False, 0))]], link="#/access/log")
+            card["bars"] = _entries(s, day)
         elif code == "library":
             count = lambda *w: s.scalar(select(func.count()).select_from(m.Loan).where(m.Loan.returned_on.is_(None), *w))
             guests = s.execute(select(func.count(), func.sum(m.LibraryGuest.deposit)).where(m.LibraryGuest.refunded_on.is_(None))).one()
             card.update(big=str(count()), link="#/library", rows=[["Books out", str(count())], ["Overdue", str(count(m.Loan.due_on < day))],
                         ["Guest deposits held", f"BD {money(guests[1] or 0):.3f} ({guests[0]})"]])
         elif code == "activity":
-            kinds = [e for e, p in (("payment", "payments.receive"), ("member", "members.edit"), ("book", "library.use")) if allowed(role, p)]
+            kinds = [e for e, p in (("payment", "payments.receive"), ("member", "members.edit"), ("book", "library.use")) if allowed(user, p)]
             rows = s.scalars(select(m.AuditLog).where(m.AuditLog.entity.in_(kinds)).order_by(m.AuditLog.id.desc()).limit(5))
             card["rows"] = [[f"{x.entity} {x.action}".replace("_", " "), x.who, _utc(x.at)] for x in rows]
         out.append(card)
@@ -354,7 +380,7 @@ def permissions(user: m.User = Depends(require("users.manage"))):
             "cards": [{"code": k, "name": t, "needs": list(p)} for k, (t, p) in CARDS.items()]}
 
 
-GROUPS = {"Members": ("members", "messages", "problems", "review", "badminton", "waiver"), "Money": ("payments", "billing", "vouchers", "desks", "tally", "ledgers", "reports"),
+GROUPS = {"Members": ("members", "cards", "messages", "problems", "review", "badminton", "waiver"), "Money": ("payments", "billing", "vouchers", "desks", "tally", "ledgers", "reports"),
           "Library": ("library",), "Events, offers and screens": ("events", "passes", "offers", "displays", "padasala"), "Entry": ("access",)}
 
 
