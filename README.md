@@ -91,3 +91,6 @@ Import > **Start fresh, keep the members** clears test payments, settings, event
 - **Family numbers** (`app/numbers.py`): a main member's number ends with 0, the spouse has 1, the children 2 to 9, the oldest first. Only the digit is saved (`family_members.digit`), so the numbers follow the main number. Missing ones are given at every start, after an import and when someone is added. A number that was given stays, because it is on the printed card. The Family sheet of the upload format has a column for own numbers.
 - **BKS Elite**: the Card page has the membership card and the privilege card. The main member swipes through the family. A spouse or child signs in with the own email (`family_logins`) and sees only the own cards, subscriptions, notices and events; never dues, receipts or the rest of the family.
 - An email shared with the main member opens the main member's app. An email shared by two family members opens nothing.
+
+## Update 15
+- **Member Wi-Fi** (`app/wifi/`, design in `docs/WIFI.md`): off until the hardware is chosen in Member Wi-Fi > Rules and hardware. For UniFi add `UNIFI_URL` and `UNIFI_API_KEY` in Render.

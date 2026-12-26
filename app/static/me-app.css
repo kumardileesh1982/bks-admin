@@ -22,3 +22,5 @@ textarea{font:inherit;width:100%;padding:12px 14px;border:1px solid #8D9791;bord
 .seg{margin:0 0 10px}.seg button{min-height:40px;padding:6px}.people button{min-height:36px;padding:6px 12px}.mcard,.deck .pcard{margin:10px 0 6px}
 .mtop{padding:9px 14px}.mtop img{width:40px;height:40px;padding:5px}.mbody{padding:12px 14px 0}.cface{width:80px;height:96px;font-size:38px}.cqr{width:min(190px,54vw);margin:2px auto 4px}.cfoot{padding:9px}.mbody .mu{margin-top:0!important}
 .deck .pcard{padding:12px}.deck .pcard .face{width:56px;height:62px}.deck .pcard .qr{width:min(190px,54vw);margin:8px auto 4px;padding:4px}
+/* Wi-Fi */
+.wbar{height:10px;border-radius:9px;background:#D5E7F8;overflow:hidden;margin-bottom:12px}.wbar i{display:block;height:100%;background:#257DE0;border-radius:9px}button.ws{min-height:40px;padding:6px 12px;font-size:14px}

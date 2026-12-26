@@ -13,6 +13,7 @@ from .api_details import COLUMNS, EXTRA
 from .api_ledgers import seed_ledgers
 from .api_lists import seed_lists
 from .api_members import get_member, today
+from .wifi.models import TABLES as WIFI
 from .auth import require
 from .deps import get_db
 from .importer import _txt, cpr, filled, parse_date
@@ -143,7 +144,7 @@ def clear(body: Confirm, user: m.User = Depends(require("users.manage")), s: Ses
     s.execute(update(m.Payment).values(reverses_id=None))
     for table in (m.Message, m.Problem, m.OfferUse, m.PrivilegeCode, m.BillAllocation, m.Bill, m.Contract, m.Allocation, m.Payment, m.Settlement, m.Voucher, m.Approval, m.WaiverApproval, m.Waiver, m.PeriodLine, m.Period,
                   m.MemberSubscription, m.MemberStatusEvent,
-                  m.AccessOverride, m.FamilyOverride, m.MemberCard, m.Loan, m.LibraryReceipt, m.LibraryGuest, m.FamilyLogin, m.FamilyMember, m.MemberLogin, m.Photo, m.OldPayment):
+                  m.AccessOverride, m.FamilyOverride, m.MemberCard, m.Loan, m.LibraryReceipt, m.LibraryGuest, m.FamilyLogin, m.FamilyMember, m.MemberLogin, m.Photo, m.OldPayment, *WIFI):
         s.execute(delete(table))
     s.execute(delete(m.AccessLog).where(m.AccessLog.member_id.is_not(None)))
     s.execute(update(m.Book).values(issued=False))  # the loans are gone, so every book is back
@@ -163,6 +164,7 @@ FRESH = {
                  (m.OfferUse, m.PrivilegeCode, m.Offer, m.EventPass, m.Event, m.Party, m.Notice, m.Display, m.Picture, m.Message, m.Problem)),
     "access": ("Gates, entry log and manual allow or block", (m.GateCommand, m.AccessLog, m.AccessDevice, m.AccessOverride, m.FamilyOverride)),
     "people": ("Staff and guests added in Access control", (m.AccessPerson,)),
+    "wifi": ("Member Wi-Fi: devices, history, use and blocks", WIFI),
     "library": ("Library loans, guests and deposits. The books stay", (m.Loan, m.LibraryReceipt, m.LibraryGuest)),
     "old": ("Payment history brought from the old software", (m.OldPayment,)),
 }

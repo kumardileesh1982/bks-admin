@@ -381,7 +381,7 @@ def permissions(user: m.User = Depends(require("users.manage"))):
 
 
 GROUPS = {"Members": ("members", "cards", "messages", "problems", "review", "badminton", "waiver"), "Money": ("payments", "billing", "vouchers", "desks", "tally", "ledgers", "reports"),
-          "Library": ("library",), "Events, offers and screens": ("events", "passes", "offers", "displays", "padasala"), "Entry": ("access",)}
+          "Library": ("library",), "Events, offers and screens": ("events", "passes", "offers", "displays", "padasala"), "Entry": ("access", "wifi")}
 
 
 @router.get("/audit")

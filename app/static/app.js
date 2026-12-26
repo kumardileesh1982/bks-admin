@@ -13,6 +13,7 @@ import { forget, membersView } from './members.js';
 import { messagesView, remindBox, sendBox } from './messages.js';
 import { clearScreen, padasalaView, reviewView, screensView, screenBar, showBill, showReceipt } from './screens.js';
 import { tallyView } from './tally.js';
+import { wifiView } from './wifi.js';
 import { ledgers, lists, payBox, sure } from './ui.js';
 import { auditView, boardView, duesView, staffView, waiveView, waiversView, settingsPage } from './office.js';
 
@@ -94,7 +95,7 @@ export function shell(inner) {
       ${group('People', link(can('members.view'), 'members', 'Members'), link(can('members.edit'), 'new', 'Add member'), link(can('cards.print'), 'cards', 'Membership cards'), link(seesDues(), 'dues', onlyBadminton ? 'Badminton' : 'Subscription dues'), link(can('waiver.request') || can('waiver.approve') || can('waiver.approve_large'), 'waivers', 'Waive off'), link(can('messages.send') || can('problems.answer') || admin, 'messages', 'Messages'), link(can('review.show'), 'review', 'ExCom review'))}
       ${group('Money', link(can('payments.receive') || can('billing.view'), 'receipts', 'Payment receipts'), link(can('billing.view'), 'invoices', 'Invoices'), link(can('desks.receive'), 'desks', 'Desk payment'), link(can('vouchers.create') || can('vouchers.approve') || can('reports.view'), 'vouchers', 'Vouchers'), link(can('ledgers.manage'), 'ledgers', 'Ledgers and banks'), link(can('tally.export'), 'tally', 'Tally export'))}
       ${group('Activities', link(can('events.manage') || can('events.view'), 'events', 'Events'), link(can('library.use'), 'library', 'Library'), link(can('offers.view'), 'offers', 'Privilege offers'), link(can('displays.manage'), 'screens', 'Screens and notices'), link(can('padasala.view'), 'padasala', 'Padasala'))}
-      ${group('Entry', link(can('access.view'), 'access', 'Access control'), link(can('access.check'), 'gate', 'Gate check'))}
+      ${group('Entry', link(can('access.view'), 'access', 'Access control'), link(can('access.check'), 'gate', 'Gate check'), link(can('wifi.view') || can('wifi.manage'), 'wifi', 'Member Wi-Fi'))}
       ${group('Admin', link(admin, 'staff', 'Staff logins'), link(admin, 'lists', 'Lists and forms'), link(admin, 'settings', 'Settings'), link(admin, 'import', 'Import and export'), link(admin, 'activity', 'Activity log'))}</nav>
     <span>${esc(me.full_name)}<br>${esc(me.title || (me.role === 'custom' ? '' : me.role.replaceAll('_', ' ')))}</span>
     <button id="pw">Change password</button><button id="out">Log out</button></header><main>${inner}</main>`;
@@ -282,6 +283,7 @@ async function draw() {
   clearScreen();
   if (page === 'messages' && (can('messages.send') || can('problems.answer') || can('users.manage'))) return messagesView(arg);
   if (page === 'tally' && can('tally.export')) return tallyView();
+  if (page === 'wifi' && (can('wifi.view') || can('wifi.manage'))) return wifiView(arg);
   if (page === 'screens' && can('displays.manage')) return screensView(arg);
   if (page === 'review' && can('review.show')) return reviewView();
   if (page === 'padasala' && can('padasala.view')) return padasalaView();

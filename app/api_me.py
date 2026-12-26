@@ -182,13 +182,19 @@ def _events(s: Session) -> list[dict]:
             for e in s.scalars(select(m.Event).where(m.Event.public, m.Event.cancelled.is_(False), m.Event.end_day >= today()).order_by(m.Event.day, m.Event.starts).limit(20))]
 
 
+def _wifi(s: Session) -> bool:
+    """Show the menu item Wi-Fi Access only when the office has started it."""
+    from .wifi.service import started  # the Wi-Fi module uses this file
+    return started(s)
+
+
 def _family_home(s: Session, who: Person) -> dict:
     """What a spouse or child sees: the own details and subscriptions. No dues, receipts or other family members."""
     f, member = who.family, who.member
     outstanding(s, member, today())
     subs = [{"name": x.type.name, "paid_up_to": paid_up_to(x)} for x in member.subscriptions if x.family_id == f.id and x.ended_on is None]
     s.commit()
-    return {"family": True, "relation": f.relation, "name": f.name, "member_number": number_of(member.member_number, f.digit) or member.member_number, "main_member": member.name, "main_number": member.member_number,
+    return {"family": True, "relation": f.relation, "name": f.name, "member_number": number_of(member.member_number, f.digit) or member.member_number, "main_member": member.name, "main_number": member.member_number, "wifi": _wifi(s),
             "photo": data_url(s, member.id, f"f{f.id}"), "subscriptions": subs, "notices": notices_now(s), "events": _events(s), "as_of": today()}
 
 
@@ -216,7 +222,7 @@ def me(who: Person = Depends(signed_in), s: Session = Depends(get_db)):
     books = [{"name": b.name, "due": loan.due_on, "late": loan.due_on < today()} for b, loan in s.execute(
         select(m.Book, m.Loan).join(m.Loan, m.Loan.book_id == m.Book.id).where(m.Loan.member_id == member.id, m.Loan.returned_on.is_(None)).order_by(m.Loan.due_on))]
     problems = [{"day": p.day, "text": p.text, "answer": p.answer} for p in s.scalars(select(m.Problem).where(m.Problem.member_id == member.id).order_by(m.Problem.id.desc()).limit(5))]
-    return {"family": False, "name": member.name, "member_number": member.member_number, "total_due": str(dues["total"]), "books": books, "notices": notices_now(s), "problems": problems,
+    return {"family": False, "wifi": _wifi(s), "name": member.name, "member_number": member.member_number, "total_due": str(dues["total"]), "books": books, "notices": notices_now(s), "problems": problems,
             "as_of": today(), "wishes": wishes_of(member), "receipts_from": since, "photo": data_url(s, member.id, "member"),
             "subscriptions": subs, "receipts": receipts, "bills": bills, "events": _events(s), "people": people}
 

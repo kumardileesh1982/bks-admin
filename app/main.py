@@ -49,6 +49,8 @@ from .messaging import worker
 from .migrate import run_migrations
 from .numbers import allocate
 from .security import hash_password
+from .wifi.api import router as wifi_router
+from .wifi.service import worker as wifi_worker
 from .services import audit, seed_defaults
 
 
@@ -82,6 +84,7 @@ async def lifespan(app: FastAPI):
         s.commit()
     stop = threading.Event()
     threading.Thread(target=worker, args=(SessionLocal, lambda: datetime.now(ZoneInfo("Asia/Bahrain")), stop), daemon=True).start()
+    threading.Thread(target=wifi_worker, args=(SessionLocal, stop), daemon=True).start()
     yield
     stop.set()
 
@@ -118,6 +121,7 @@ app.include_router(family_router)
 app.include_router(export_router)
 app.include_router(me_router)
 app.include_router(photos_router)
+app.include_router(wifi_router)
 
 
 @app.middleware("http")
