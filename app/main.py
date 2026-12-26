@@ -37,6 +37,7 @@ from .api_screens import router as screens_router
 from .api_tally import router as tally_router
 from .api_me import router as me_router
 from .api_office import router as office_router
+from .api_online_pay import router as online_pay_router
 from .api_members import router as members_router
 from .api_photos import router as photos_router
 from .api_receipts import router as receipts_router
@@ -120,6 +121,7 @@ app.include_router(lending_router)
 app.include_router(family_router)
 app.include_router(export_router)
 app.include_router(me_router)
+app.include_router(online_pay_router)
 app.include_router(photos_router)
 app.include_router(wifi_router)
 

@@ -25,8 +25,9 @@ async function wifiPage() {
     try {
       const c = await call('/member-app/wifi/code', {}, token);
       $('wx').innerHTML = '';
-      $('wc').innerHTML = `<div class="pcard"><div class="mu">Write this code on the Wi-Fi sign-in page</div><div class="num" style="margin:8px 0">${esc(c.code)}</div><img class="qr" src="${c.qr}" alt="Wi-Fi QR"><div class="bar_"><i></i></div><div class="mu" style="margin-top:8px">Works once, for 5 minutes. Do not share it.</div></div><button class="w" id="wn2">Make a new code</button>`;
+      $('wc').innerHTML = `<div class="pcard own"><div class="mu">Write or paste this code on the Wi-Fi sign-in page</div><div class="num" style="margin:8px 0">${esc(c.code)}</div><button id="wcp">Copy code</button><img class="qr" src="${c.qr}" alt="Wi-Fi QR"><div class="bar_"><i></i></div><div class="mu" style="margin-top:8px">Works once, for 5 minutes. Do not share it.</div></div><button class="w" id="wn2">Make a new code</button>`;
       $('wc').querySelector('.bar_ i').animate([{width: '100%'}, {width: '0%'}], {duration: c.seconds * 1000, fill: 'forwards'});
+      $('wcp').onclick = () => copyText($('wcp'), c.code);  // me-pay.js
       $('wn2').onclick = make;
       clearTimeout(wifiTimer);
       wifiTimer = setTimeout(() => { if ($('wc')) { $('wc').innerHTML = '<p class="mu" style="text-align:center">The code is over.</p><button class="p w" id="wn">Make a code</button>'; $('wn').onclick = make; } }, c.seconds * 1000);

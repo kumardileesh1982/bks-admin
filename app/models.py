@@ -299,6 +299,23 @@ class Approval(Base):
     data: Mapped[dict | None] = mapped_column(JSON)  # what is done when it is approved, such as the joining fee
 
 
+class PaymentClaim(Base):
+    """A member paid with BenefitPay and sent the screenshot. It becomes a payment only when a person approves it (approvals, kind "payment")."""
+    __tablename__ = "payment_claims"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), index=True)
+    day: Mapped[date] = mapped_column(Date)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    months: Mapped[int] = mapped_column(Integer)  # 0: all that was outstanding on this day
+    codes: Mapped[list] = mapped_column(JSON)
+    covers: Mapped[list] = mapped_column(JSON)  # what the member saw: name, from, to, months
+    amount: Mapped[Decimal] = mapped_column(Money)
+    reference: Mapped[str | None] = mapped_column(String(60))
+    picture: Mapped[bytes | None] = mapped_column(LargeBinary)  # removed after some time
+    picture_hash: Mapped[str] = mapped_column(String(64), index=True)
+    payment_id: Mapped[int | None] = mapped_column(ForeignKey("payments.id"))
+
+
 class Event(Base):
     __tablename__ = "events"
     id: Mapped[int] = mapped_column(primary_key=True)

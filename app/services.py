@@ -182,7 +182,7 @@ def can_use_services(member: m.Member) -> bool:
 
 # ---- payments ------------------------------------------------------------
 def receive_payment(s: Session, member: m.Member, amount, method: str, paid_on: date, receipt_no: str, who: str,
-                    months: int = 1, codes: list[str] | None = None, force: bool = False, split: list | None = None, account_id: int | None = None) -> m.Payment:
+                    months: int = 1, codes: list[str] | None = None, force: bool = False, split: list | None = None, account_id: int | None = None, as_of: date | None = None) -> m.Payment:
     amount = money(amount)
     subs = [x for x in member.subscriptions if codes is None or x.key in codes]
     if not subs:
@@ -195,7 +195,7 @@ def receive_payment(s: Session, member: m.Member, amount, method: str, paid_on: 
         raise DuplicatePayment("Same member, amount, method and day already saved")
     targets: list[m.Period] = []
     for sub in subs:
-        targets += chosen_periods(s, sub, months, paid_on)
+        targets += chosen_periods(s, sub, months, as_of or paid_on)
     targets.sort(key=lambda p: (p.start_date, p.id))
     if not targets:
         raise BillingError("Nothing is outstanding. Choose the number of months.")

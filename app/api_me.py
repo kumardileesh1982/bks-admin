@@ -10,7 +10,7 @@ import segno
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import mailer, models as m
@@ -188,6 +188,12 @@ def _wifi(s: Session) -> bool:
     return started(s)
 
 
+def _pay(s: Session, member: m.Member) -> dict:
+    """The BenefitPay button on the dues page, and the payments the member sent."""
+    from .api_online_pay import claims_of, is_on  # it uses this file
+    return {"pay": is_on(s), "claims": claims_of(s, member)}
+
+
 def _family_home(s: Session, who: Person) -> dict:
     """What a spouse or child sees: the own details and subscriptions. No dues, receipts or other family members."""
     f, member = who.family, who.member
@@ -222,7 +228,7 @@ def me(who: Person = Depends(signed_in), s: Session = Depends(get_db)):
     books = [{"name": b.name, "due": loan.due_on, "late": loan.due_on < today()} for b, loan in s.execute(
         select(m.Book, m.Loan).join(m.Loan, m.Loan.book_id == m.Book.id).where(m.Loan.member_id == member.id, m.Loan.returned_on.is_(None)).order_by(m.Loan.due_on))]
     problems = [{"day": p.day, "text": p.text, "answer": p.answer} for p in s.scalars(select(m.Problem).where(m.Problem.member_id == member.id).order_by(m.Problem.id.desc()).limit(5))]
-    return {"family": False, "wifi": _wifi(s), "name": member.name, "member_number": member.member_number, "total_due": str(dues["total"]), "books": books, "notices": notices_now(s), "problems": problems,
+    return {"family": False, "wifi": _wifi(s), **_pay(s, member), "name": member.name, "member_number": member.member_number, "total_due": str(dues["total"]), "books": books, "notices": notices_now(s), "problems": problems,
             "as_of": today(), "wishes": wishes_of(member), "receipts_from": since, "photo": data_url(s, member.id, "member"),
             "subscriptions": subs, "receipts": receipts, "bills": bills, "events": _events(s), "people": people}
 
@@ -271,6 +277,21 @@ def my_wishes(body: Wishes, member: m.Member = Depends(main_only), s: Session = 
     """The member chooses the day to celebrate, or no wishes at all."""
     save_wishes(s, member, body, "member-app")
     return {"ok": True}
+
+
+@router.get("/member-app/books")
+def books(q: str = "", free: bool = False, skip: int = 0, who: Person = Depends(signed_in), s: Session = Depends(get_db)):
+    """The library books, only to look. Never who has a book, or until when."""
+    out = select(m.Loan.id).where(m.Loan.book_id == m.Book.id, m.Loan.returned_on.is_(None)).exists()
+    query = select(m.Book.name, m.Book.author, m.Book.book_no, m.Book.category, or_(m.Book.issued, out).label("out"))
+    for word in q.lower().split()[:6]:
+        like = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        query = query.where(or_(*(func.lower(x).like(like, escape="\\") for x in (m.Book.name, m.Book.author, m.Book.book_no))))
+    if free:
+        query = query.where(m.Book.issued.is_(False), ~out)
+    total = s.scalar(select(func.count()).select_from(query.subquery()))
+    rows = s.execute(query.order_by(func.lower(m.Book.name), m.Book.id).offset(max(0, skip)).limit(30))
+    return {"total": total, "books": [{"name": b.name, "author": b.author, "number": b.book_no, "category": b.category, "available": not b.out} for b in rows]}
 
 
 class Report(BaseModel):

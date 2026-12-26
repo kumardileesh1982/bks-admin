@@ -94,3 +94,9 @@ Import > **Start fresh, keep the members** clears test payments, settings, event
 
 ## Update 15
 - **Member Wi-Fi** (`app/wifi/`, design in `docs/WIFI.md`): off until the hardware is chosen in Member Wi-Fi > Rules and hardware. For UniFi add `UNIFI_URL` and `UNIFI_API_KEY` in Render.
+
+## Update 16
+- **Phone menu** (`shell` in `app.js`): on a phone the office pages have a bar at the bottom with the four most used pages, and Menu opens all pages in groups. Nothing changed on a computer.
+- **Colours** (`app/static/theme.js`): six colours for the office pages and for BKS Elite. Each person chooses, saved on that phone or computer.
+- **Library in BKS Elite** (`/member-app/books`): members and family look for a book by name, number or author and see if it is available. Never who has it.
+- **BenefitPay in BKS Elite** (`app/api_online_pay.py`, table `payment_claims`): off until the IBAN is written in Settings. The member pays in BenefitPay and uploads the screenshot; it waits in Approvals (`payments.approve`). The receipt is made only when it is approved. BenefitPay has no public way to fill in its form from another app, so the amount, IBAN, name and note have Copy buttons. Automatic amounts need a BenefitPay merchant contract through a bank.

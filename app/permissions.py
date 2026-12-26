@@ -1,13 +1,13 @@
 """What each person may see and do. The roles are ready-made choices to start from; the admin ticks the final list for each person."""
 PERMS: dict[str, set[str]] = {
     "admin": {"*"},
-    "treasurer": {"members.view", "members.export", "members.edit", "payments.receive", "payments.reverse", "waiver.request", "waiver.approve", "reports.view",
+    "treasurer": {"members.view", "members.export", "members.edit", "payments.receive", "payments.approve", "payments.reverse", "waiver.request", "waiver.approve", "reports.view",
                   "access.view", "billing.view", "billing.manage", "vouchers.create", "vouchers.approve", "desks.receive", "desks.settle", "offers.view", "events.view", "tally.export", "ledgers.manage", "messages.send", "problems.answer", "review.show"},
     "general_secretary": {"vouchers.approve", "members.approve", "members.view", "members.export", "waiver.approve", "reports.view", "access.view", "billing.view", "offers.view", "events.view", "review.show"},
     "president": {"vouchers.approve", "members.approve", "members.view", "members.export", "waiver.approve", "waiver.approve_large", "reports.view", "access.view", "billing.view", "offers.view", "events.view", "review.show"},
     "accounts": {"members.view", "members.export", "members.edit", "payments.receive", "payments.reverse", "waiver.request", "reports.view", "billing.view", "billing.manage", "vouchers.create", "desks.receive", "desks.settle", "events.view", "tally.export", "ledgers.manage", "messages.send", "problems.answer"},
     "membership": {"members.view", "members.export", "members.edit", "waiver.request", "access.view", "messages.send", "problems.answer", "review.show", "cards.print"},
-    "office_secretary": {"cards.print", "wifi.view", "members.view", "members.export", "members.edit", "payments.receive", "library.use", "library.guest_create", "events.manage", "passes.issue",
+    "office_secretary": {"cards.print", "wifi.view", "members.view", "members.export", "members.edit", "payments.receive", "payments.approve", "library.use", "library.guest_create", "events.manage", "passes.issue",
                          "access.manage", "access.view", "access.check", "billing.view", "billing.manage", "desks.receive", "desks.settle", "offers.view", "offers.manage", "messages.send", "problems.answer", "review.show", "displays.manage", "padasala.view", "members.number"},
     "office_staff": {"members.view", "payments.receive", "waiver.request", "library.use", "events.manage", "access.view", "access.check", "billing.view", "desks.receive", "offers.view"},
     "library": {"library.use"},
@@ -21,7 +21,7 @@ ROLES = set(PERMS)
 # Plain words for the staff page.
 WORDS = {
     "members.view": "See members", "members.edit": "Add and edit members", "members.export": "Export member lists", "payments.receive": "Receive payments",
-    "payments.reverse": "Reverse payments", "waiver.request": "Request waive off", "waiver.approve": "Approve waive offs",
+    "payments.approve": "Approve BenefitPay payments sent from the app", "payments.reverse": "Reverse payments", "waiver.request": "Request waive off", "waiver.approve": "Approve waive offs",
     "waiver.approve_large": "Give the second approval for large waive offs", "reports.view": "Reports", "library.use": "Library desk",
     "library.guest_create": "Guest library members", "events.manage": "Events and registrations", "passes.issue": "Issue event passes",
     "access.view": "See access control", "access.manage": "Manage access, allow manually, open gates", "access.check": "Check cards at the gate",

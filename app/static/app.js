@@ -6,12 +6,13 @@ import { eventsView } from './events.js';
 import { desksView, invoicesView, receiptsView, receiveView, vouchersView } from './finance.js';
 import { importView, oldPayments } from './import.js';
 import { ledgersView } from './ledgers.js';
-import { libraryView } from './library.js';
+import { libraryView, openDialog } from './library.js';
 import { offersView } from './offers.js';
 import { addMemberView, listsView, newPersonView, personView } from './people.js';
 import { forget, membersView } from './members.js';
 import { messagesView, remindBox, sendBox } from './messages.js';
 import { clearScreen, padasalaView, reviewView, screensView, screenBar, showBill, showReceipt } from './screens.js';
+import { onlinePayCard } from './onlinepay.js';
 import { tallyView } from './tally.js';
 import { wifiView } from './wifi.js';
 import { ledgers, lists, payBox, sure } from './ui.js';
@@ -85,25 +86,52 @@ export const go = h => (location.hash === h ? route() : (location.hash = h));
 
 export const can = perm => me && (me.permissions.includes('*') || me.permissions.includes(perm));
 
+/* The pictures of the menu on a phone. */
+const ICON = {home: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z', check: 'M4 12l5 5L20 6', people: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 4a4 4 0 010 7M18 15c3 .6 4 3 4 6', plus: 'M12 5v14M5 12h14', card: 'M3 5h18v14H3zM3 10h18M7 15h4', money: 'M3 6h18v12H3zM12 15a3 3 0 100-6 3 3 0 000 6z', minus: 'M5 12h14M12 3a9 9 0 100 18 9 9 0 000-18z', mail: 'M3 5h18v14H3zM3 6l9 7 9-7', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6z',
+  paper: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', desk: 'M3 9h18v3H3zM5 12v8M19 12v8M8 9V4h8v5', out: 'M4 12h14M13 6l6 6-6 6', bank: 'M3 10l9-6 9 6zM5 10v8M10 10v8M14 10v8M19 10v8M3 20h18', share: 'M12 3v12M7 8l5-5 5 5M4 15v6h16v-6', cal: 'M3 5h18v16H3zM3 10h18M8 3v4M16 3v4', book: 'M4 4h7a2 2 0 012 2v14a2 2 0 00-2-2H4zM20 4h-7v16h1a2 2 0 012-2h4z', star: 'M12 3l2.8 6 6.2.7-4.600 4.300 1.300 6.500L12 17.300 6.300 20.500l1.300-6.500L3 9.700 9.200 9z',
+  tv: 'M3 4h18v13H3zM8 21h8', school: 'M2 9l10-5 10 5-10 5zM6 11v6c3 3 9 3 12 0v-6', door: 'M6 21V3h12v18M3 21h18M14 12h1', scan: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M4 12h16', wifi: 'M2 9c6-6 14-6 20 0M5 13c4-4 10-4 14 0M9 17c2-2 4-2 6 0M12 20h.01', key: 'M8 19a5 5 0 100-10 5 5 0 000 10zM12 11l8-8M16 7l3 3', list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', gear: 'M12 15a3 3 0 100-6 3 3 0 000 6zM12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3', updown: 'M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4', clock: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l4 2', menu: 'M4 6h16M4 12h16M4 18h16'};
+const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
+function menuList() {
+  const admin = can('users.manage'), onlyBadminton = can('badminton.view') && !can('members.view');
+  return [['', [[true, '', 'Dashboard', 'home'], [seesApprovals(), 'approvals', 'Approvals', 'check']]],
+    ['People', [[can('members.view'), 'members', 'Members', 'people'], [can('members.edit'), 'new', 'Add member', 'plus'], [can('cards.print'), 'cards', 'Membership cards', 'card'], [seesDues(), 'dues', onlyBadminton ? 'Badminton' : 'Subscription dues', 'money'], [can('waiver.request') || can('waiver.approve') || can('waiver.approve_large'), 'waivers', 'Waive off', 'minus'], [can('messages.send') || can('problems.answer') || admin, 'messages', 'Messages', 'mail'], [can('review.show'), 'review', 'ExCom review', 'eye']]],
+    ['Money', [[can('payments.receive') || can('billing.view'), 'receipts', 'Payment receipts', 'paper'], [can('billing.view'), 'invoices', 'Invoices', 'list'], [can('desks.receive'), 'desks', 'Desk payment', 'desk'], [can('vouchers.create') || can('vouchers.approve') || can('reports.view'), 'vouchers', 'Vouchers', 'out'], [can('ledgers.manage'), 'ledgers', 'Ledgers and banks', 'bank'], [can('tally.export'), 'tally', 'Tally export', 'share']]],
+    ['Activities', [[can('events.manage') || can('events.view'), 'events', 'Events', 'cal'], [can('library.use'), 'library', 'Library', 'book'], [can('offers.view'), 'offers', 'Privilege offers', 'star'], [can('displays.manage'), 'screens', 'Screens and notices', 'tv'], [can('padasala.view'), 'padasala', 'Padasala', 'school']]],
+    ['Entry', [[can('access.view'), 'access', 'Access control', 'door'], [can('access.check'), 'gate', 'Gate check', 'scan'], [can('wifi.view') || can('wifi.manage'), 'wifi', 'Member Wi-Fi', 'wifi']]],
+    ['Admin', [[admin, 'staff', 'Staff logins', 'key'], [admin, 'lists', 'Lists and forms', 'list'], [admin, 'settings', 'Settings', 'gear'], [admin, 'import', 'Import and export', 'updown'], [admin, 'activity', 'Activity log', 'clock']]],
+  ].map(([title, rows]) => [title, rows.filter(x => x[0])]).filter(x => x[1].length);
+}
+/* The four pages at the bottom of a phone: the first ones this person can use. */
+const QUICK = ['', 'members', 'receipts', 'approvals', 'desks', 'gate', 'library', 'events', 'dues', 'access', 'vouchers', 'invoices'], SHORT = {'': 'Home', receipts: 'Receipts', desks: 'Desk', gate: 'Gate', dues: 'Dues', access: 'Access'};
+let waitingNow = 0, askedAt = 0;
+const badge = () => document.querySelectorAll('.bdg').forEach(x => { x.textContent = waitingNow || ''; });
+export function counted() { askedAt = 0; }  // something was decided: ask again
+async function countWaiting() {
+  if (!seesApprovals() || me.must_change_password || Date.now() - askedAt < 60000) return;
+  askedAt = Date.now();
+  try { waitingNow = (await call('/approvals/count', {})).waiting; badge(); } catch (e) { /* only a number on the menu */ }
+}
 export function shell(inner) {
-  const link = (show, href, text) => show ? `<a href="#/${href}">${text}</a>` : '';
-  const admin = can('users.manage');
-  const group = (title, ...links) => (links.some(Boolean) ? `<i>${title}</i>${links.join('')}` : '');
-  const onlyBadminton = can('badminton.view') && !can('members.view');
-  root.innerHTML = `<header class="bar"><b>BKS Administration</b>
-    <nav aria-label="Main">${link(true, '', 'Dashboard')}${link(seesApprovals(), 'approvals', 'Approvals')}
-      ${group('People', link(can('members.view'), 'members', 'Members'), link(can('members.edit'), 'new', 'Add member'), link(can('cards.print'), 'cards', 'Membership cards'), link(seesDues(), 'dues', onlyBadminton ? 'Badminton' : 'Subscription dues'), link(can('waiver.request') || can('waiver.approve') || can('waiver.approve_large'), 'waivers', 'Waive off'), link(can('messages.send') || can('problems.answer') || admin, 'messages', 'Messages'), link(can('review.show'), 'review', 'ExCom review'))}
-      ${group('Money', link(can('payments.receive') || can('billing.view'), 'receipts', 'Payment receipts'), link(can('billing.view'), 'invoices', 'Invoices'), link(can('desks.receive'), 'desks', 'Desk payment'), link(can('vouchers.create') || can('vouchers.approve') || can('reports.view'), 'vouchers', 'Vouchers'), link(can('ledgers.manage'), 'ledgers', 'Ledgers and banks'), link(can('tally.export'), 'tally', 'Tally export'))}
-      ${group('Activities', link(can('events.manage') || can('events.view'), 'events', 'Events'), link(can('library.use'), 'library', 'Library'), link(can('offers.view'), 'offers', 'Privilege offers'), link(can('displays.manage'), 'screens', 'Screens and notices'), link(can('padasala.view'), 'padasala', 'Padasala'))}
-      ${group('Entry', link(can('access.view'), 'access', 'Access control'), link(can('access.check'), 'gate', 'Gate check'), link(can('wifi.view') || can('wifi.manage'), 'wifi', 'Member Wi-Fi'))}
-      ${group('Admin', link(admin, 'staff', 'Staff logins'), link(admin, 'lists', 'Lists and forms'), link(admin, 'settings', 'Settings'), link(admin, 'import', 'Import and export'), link(admin, 'activity', 'Activity log'))}</nav>
+  const groups = menuList(), all = groups.flatMap(x => x[1]), quick = QUICK.map(k => all.find(x => x[1] === k)).filter(Boolean).slice(0, 4), mark = k => (k === 'approvals' ? '<span class="bdg"></span>' : '');
+  document.body.classList.remove('menu');
+  root.innerHTML = `<div class="mbar"><b>BKS Administration</b><span>${esc(me.full_name)}</span></div>
+    <header class="bar" id="menu"><b>BKS Administration</b>
+    <nav aria-label="Main">${groups.map(([title, rows]) => (title ? `<i>${title}</i>` : '') + rows.map(([, href, text, icon]) => `<a href="#/${href}">${svg(icon)}${text}${mark(href)}</a>`).join('')).join('')}</nav>
     <span>${esc(me.full_name)}<br>${esc(me.title || (me.role === 'custom' ? '' : me.role.replaceAll('_', ' ')))}</span>
-    <button id="pw">Change password</button><button id="out">Log out</button></header><main>${inner}</main>`;
+    <button id="col">Colours</button><button id="pw">Change password</button><button id="out">Log out</button></header><main>${inner}</main>
+    <nav class="mnav" aria-label="Quick menu">${quick.map(([, href, text, icon]) => `<a href="#/${href}">${svg(icon)}<span>${SHORT[href] || text}</span>${mark(href)}</a>`).join('')}<button id="mmenu" aria-expanded="false" aria-controls="menu">${svg('menu')}<span>Menu</span></button></nav>`;
   const page = location.hash.split('/')[1] || '';
   const at = {member: 'members', pay: 'members', details: 'members', waive: 'members', person: 'members', family: 'members', receive: 'receipts'}[page] || page;
-  root.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#/' + at));
-  root.querySelectorAll('nav[aria-label=Main] a').forEach(a => { a.onclick = e => { if (a.getAttribute('href') === location.hash) { e.preventDefault(); route(); } }; });  // the same page again: start it fresh
-  document.getElementById('out').onclick = () => { sessionStorage.removeItem('t'); me = null; forget(); go('#/login'); };
+  root.querySelectorAll('.bar nav a, .mnav a').forEach(a => {
+    a.classList.toggle('on', a.getAttribute('href') === '#/' + at);
+    a.onclick = e => { document.body.classList.remove('menu'); if (a.getAttribute('href') === location.hash) { e.preventDefault(); route(); } };  // the same page again: start it fresh
+  });
+  const menu = on => { document.body.classList.toggle('menu', on); const b = document.getElementById('mmenu'); b.classList.toggle('on', on); b.setAttribute('aria-expanded', on); };
+  document.getElementById('mmenu').onclick = () => menu(!document.body.classList.contains('menu'));
+  if (!quick.some(x => x[1] === at)) document.getElementById('mmenu').classList.add('on');
+  document.getElementById('col').onclick = () => { menu(false); const w = openDialog(`<h2>Colours</h2><p class="mu">Only for you, on this phone or computer.</p>${themeButtons()}<div class="lbar" style="margin:16px 0 0"><button class="p" data-x>Close</button></div>`, 's'); wireThemes(w); };  // theme.js
+  badge(); countWaiting();
+  document.getElementById('out').onclick = () => { sessionStorage.removeItem('t'); me = null; askedAt = waitingNow = 0; document.body.classList.remove('menu'); forget(); go('#/login'); };
   document.getElementById('pw').onclick = () => go('#/password');
 }
 
@@ -310,7 +338,7 @@ async function draw() {
   if (page === 'offers' && can('offers.view')) return offersView(arg);
   if (page === 'lists' && can('users.manage')) return listsView();
   if (page === 'library' && can('library.use')) return libraryView(arg);
-  if (page === 'settings' && can('users.manage')) return settingsView().then(settingsPage);
+  if (page === 'settings' && can('users.manage')) return settingsView().then(settingsPage).then(onlinePayCard);
   if (page === 'details' && arg) return detailsView(decodeURIComponent(arg));
   if (page === 'new' && can('members.edit')) return addMemberView();
   if (page === 'pay' && arg) return payView(decodeURIComponent(arg));

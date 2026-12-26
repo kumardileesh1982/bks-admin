@@ -142,7 +142,7 @@ def clear(body: Confirm, user: m.User = Depends(require("users.manage")), s: Ses
     if body.confirm != "DELETE TEST DATA":
         raise HTTPException(422, "Type DELETE TEST DATA to confirm")
     s.execute(update(m.Payment).values(reverses_id=None))
-    for table in (m.Message, m.Problem, m.OfferUse, m.PrivilegeCode, m.BillAllocation, m.Bill, m.Contract, m.Allocation, m.Payment, m.Settlement, m.Voucher, m.Approval, m.WaiverApproval, m.Waiver, m.PeriodLine, m.Period,
+    for table in (m.Message, m.Problem, m.OfferUse, m.PrivilegeCode, m.PaymentClaim, m.BillAllocation, m.Bill, m.Contract, m.Allocation, m.Payment, m.Settlement, m.Voucher, m.Approval, m.WaiverApproval, m.Waiver, m.PeriodLine, m.Period,
                   m.MemberSubscription, m.MemberStatusEvent,
                   m.AccessOverride, m.FamilyOverride, m.MemberCard, m.Loan, m.LibraryReceipt, m.LibraryGuest, m.FamilyLogin, m.FamilyMember, m.MemberLogin, m.Photo, m.OldPayment, *WIFI):
         s.execute(delete(table))
@@ -157,7 +157,7 @@ def clear(body: Confirm, user: m.User = Depends(require("users.manage")), s: Ses
 # What can be cleared before the real start. Children come before the tables they point to.
 FRESH = {
     "money": ("Payments, receipts, invoices, recurring charges, vouchers, waive offs and desk collections",
-              (m.BillAllocation, m.Bill, m.Contract, m.Allocation, m.Payment, m.Settlement, m.Voucher, m.WaiverApproval, m.Waiver)),
+              (m.PaymentClaim, m.BillAllocation, m.Bill, m.Contract, m.Allocation, m.Payment, m.Settlement, m.Voucher, m.WaiverApproval, m.Waiver)),
     "setup": ("Settings, ledgers and bank accounts, desks, lists and message texts, back to the starting choices",
               (m.TallyLedger, m.Ledger, m.Desk, m.ListItem, m.MessageText)),
     "activity": ("Events and passes, offers, payers and sponsors, notices, hall screens, messages and reported problems",
@@ -207,7 +207,7 @@ def start_fresh(body: Fresh, user: m.User = Depends(require("users.manage")), s:
         if k in parts:
             removed[k] = sum(s.execute(delete(t).execution_options(synchronize_session=False)).rowcount for t in FRESH[k][1])
     if "money" in parts:
-        s.execute(delete(m.Approval).where(m.Approval.kind == "voucher").execution_options(synchronize_session=False))
+        s.execute(delete(m.Approval).where(m.Approval.kind.in_(("voucher", "payment"))).execution_options(synchronize_session=False))
         for t in (m.PeriodLine, m.Period):
             s.execute(delete(t).execution_options(synchronize_session=False))
     if "activity" in parts and "access" not in parts:  # the events are gone, so no gate can wait for one
